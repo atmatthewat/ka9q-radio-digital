@@ -28,6 +28,9 @@
 // its baseband (DMR's 4FSK, filtered after an FM discriminator). run_rxfilter_parts() is the
 // receive filter summed as two real dot products: the same in exact arithmetic, rounded
 // differently where products are fused into the sums.
+// init_rrc_isinc_realfilter() is NXDN's receive filter on the discriminator's output: the root raised
+// cosine times an inverse sinc, made from its spectrum, matched to a transmit filter that is the root
+// times a sinc.
 //
 // Envelope ripple. A linear modulation's envelope dips between symbols, so |x|^2 has a spectral
 // line at the symbol rate; a constant-envelope modulation has none. A one-pole average of
@@ -268,6 +271,55 @@ int init_rrc_realfilter(struct realfilter *f,double samprate,double symrate,doub
   }
   memcpy(f->taps,design.taps,(size_t)f->ntaps * sizeof *f->taps);
   free_rxfilter(&design);
+  return 0;
+}
+// NXDN's receive filter (TS 1-A 3.5): H(f) D(f), H the root raised cosine and D(f) = pi f T / sin(pi f T)
+// up to the band edge (1 + alpha) / 2T, the inverse of the sinc in the transmit filter (3.4), so that
+// transmitter and receiver together make a raised cosine. h(t) is the inverse transform of that real,
+// even spectrum, 2 * integral from 0 to the edge of H(f) D(f) cos(2 pi f t) df, by Simpson's rule in
+// 600 steps; truncated at 'span' symbols each side under a Hamming window, and scaled to unity DC gain
+static int rrc_isinc_taps(float *taps,int half,double sps,double alpha){
+  double const edge = (1 + alpha) / 2; // in units of the symbol rate
+  int const steps = 600;               // even
+  double sum = 0;
+  double *h = calloc(2 * (size_t)half + 1,sizeof *h);
+  if(h == NULL)
+    return -1;
+  for(int n=-half; n <= half; n++){
+    double const t = n / sps; // symbols
+    double integral = 0;
+    for(int k=0; k <= steps; k++){
+      double const f = edge * k / steps;
+      double const root = f <= (1 - alpha) / 2 ? 1 : cos(M_PI / (4 * alpha) * (2 * f - (1 - alpha)));
+      double const inverse_sinc = f > 0 ? M_PI * f / sin(M_PI * f) : 1;
+      double const weight = k == 0 || k == steps ? 1 : (k % 2) != 0 ? 4 : 2;
+      integral += weight * root * inverse_sinc * cos(2 * M_PI * f * t);
+    }
+    double const window = 0.54 + 0.46 * cos(M_PI * n / half);
+    h[n + half] = integral * window;
+    sum += integral * window;
+  }
+  for(int i=0; i <= 2 * half; i++)
+    taps[i] = (float)(h[i] / sum);
+  free(h);
+  return 0;
+}
+int init_rrc_isinc_realfilter(struct realfilter *f,double samprate,double symrate,double alpha,double span){
+  assert(f != NULL);
+  memset(f,0,sizeof *f);
+  if(samprate <= 0 || symrate <= 0 || alpha <= 0 || alpha > 1 || span <= 0)
+    return -1;
+  double const sps = samprate / symrate;
+  int const half = (int)lrint(span * sps);
+  if(half < 1)
+    return -1;
+  f->ntaps = 2 * half + 1;
+  f->taps = calloc((size_t)f->ntaps,sizeof *f->taps);
+  f->history = calloc(2 * (size_t)f->ntaps,sizeof *f->history);
+  if(f->taps == NULL || f->history == NULL || rrc_isinc_taps(f->taps,half,sps,alpha) != 0){
+    free_realfilter(f);
+    return -1;
+  }
   return 0;
 }
 void free_realfilter(struct realfilter *f){

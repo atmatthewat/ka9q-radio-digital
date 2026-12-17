@@ -50,6 +50,10 @@ struct realfilter {
 };
 // Root raised cosine, the taps of init_rrcfilter()
 int init_rrc_realfilter(struct realfilter *f,double samprate,double symrate,double alpha,double span);
+// Root raised cosine times an inverse sinc, from its spectrum: NXDN's receive filter (TS 1-A 3.5),
+// matched to a transmit filter that is the root times a sinc. Hamming windowed, 'span' symbols each
+// side, unity DC gain
+int init_rrc_isinc_realfilter(struct realfilter *f,double samprate,double symrate,double alpha,double span);
 void free_realfilter(struct realfilter *f);
 float realfilter_sample(struct realfilter *f,float x); // one in, one out
 

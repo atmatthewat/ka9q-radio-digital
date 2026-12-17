@@ -108,4 +108,67 @@ void nxdn_sacch_reset(struct nxdn_sacch_assembler *a);
 bool nxdn_sacch_add(struct nxdn_sacch_assembler *a,struct nxdn_block const *sacch,uint64_t number,
                     uint8_t out[NXDN_SACCH_MESSAGE_OCTETS]);
 
+// ---------------- the framer ----------------
+
+// Its input: the matched-filtered frequency at 4 samples a symbol, in units of an inner symbol's
+// nominal deviation (+-1, +-3 for the four symbols on a carrier at the centre), on the stream's own
+// scale: a frequency correction applied ahead of the discriminator is added back, so the carrier's
+// offset shows in the input as itself
+enum { NXDN_SAMPLES_PER_SYMBOL = 4 };
+#define NXDN_SYNC_THRESHOLD 0.85f         // correlation with the sync word that opens a candidate
+#define NXDN_SECOND_SYNC_THRESHOLD 0.75f  // exactly a frame after one
+#define NXDN_TRACKING_SYNC_THRESHOLD 0.65f // where the flywheel expects it
+#define NXDN_MAX_LEVEL_ERROR 0.65f        // above this a frame's symbols are not on their levels
+enum {
+  NXDN_LOSS_FRAMES = 5,                   // bad frames in a row that end the frame lock
+  NXDN_MAX_CANDIDATES = 8,
+};
+
+// A frame as the framer read it
+struct nxdn_received {
+  struct nxdn_frame frame;
+  float symbols[NXDN_FRAME_SYMBOLS];  // levels, +-1 and +-3 nominal, the sync word first, still scrambled
+  uint64_t number;    // counts the carrier's frames, lost ones too; jumps by 2 at each lock
+  double time;        // seconds of signal from the framer's first sample to the frame's first symbol on the air
+  bool sync_found;
+  float carrier;      // Hz, the carrier's offset from the stream's centre
+  float deviation;    // Hz, of the outer symbols
+  float level_error;  // rms distance of the symbols from their levels; 1 is the distance to a threshold
+};
+
+struct nxdn_framer_config {
+  double samprate;    // Hz, 4 samples a symbol
+  float hz_per_unit;  // an inner symbol's nominal deviation, Hz: the input's unit
+  double delay;       // samples from a symbol on the air to its centre at the framer's input
+  float sync_threshold; // 0: NXDN_SYNC_THRESHOLD
+};
+// What the framer tells its owner. All are called from nxdn_framer_sample()
+struct nxdn_framer_handlers {
+  void *arg;
+  void (*frame)(void *arg,struct nxdn_received const *r);
+  // Frame sync acquired (before its first frame) or lost (after its last)
+  void (*lock)(void *arg,bool locked);
+  // The carrier a frame was read at (Hz), and how much of the way to move the frequency correction
+  // to it (1 at a lock, less in frame)
+  void (*carrier)(void *arg,float hz,float gain);
+};
+struct nxdn_framer_counters {
+  uint64_t candidates;  // sync words the search saw
+  uint64_t locks;
+  uint64_t frames;      // delivered
+  uint64_t bad_frames;  // in lock, not delivered
+};
+struct nxdn_framer;
+struct nxdn_framer *create_nxdn_framer(struct nxdn_framer_config const *config,struct nxdn_framer_handlers const *handlers);
+void delete_nxdn_framer(struct nxdn_framer *fr);
+void nxdn_framer_sample(struct nxdn_framer *fr,float units); // one sample of the input
+bool nxdn_framer_locked(struct nxdn_framer const *fr);
+// Samples were lost before the next one: what came before is no part of a frame with what follows.
+// The frame lock (the lock handler is told) and the open candidates are dropped, and the search
+// starts again. Without this a gap of a whole number of frames leaves the lock in place, and the
+// frames on either side of it are numbered as consecutive
+void nxdn_framer_restart(struct nxdn_framer *fr);
+uint64_t nxdn_framer_samples(struct nxdn_framer const *fr);  // taken so far
+struct nxdn_framer_counters nxdn_framer_counters(struct nxdn_framer const *fr);
+
 #endif
