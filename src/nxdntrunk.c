@@ -76,6 +76,13 @@
 // group lists, private calls, data calls, a channel whose frequency is not known and the limit on
 // calls at once; a call already followed is not dropped for the limit.
 //
+// Talker alias. Kenwood's radios send their alias in parts in proprietary messages (nxdnalias.c).
+// The parts of a traffic channel's frames are added as the transmission's talker's, once a VCALL
+// has named it; the book of radios is the site's, so a radio's parts add up across its
+// transmissions and calls. A call's alias is its talker's: on a new talker it is the one known for
+// that radio, or none, until that radio's alias is complete. Every call event carries it, and
+// CALL_ALIAS says when it became known or changed and no other event of the same frame said so.
+//
 // END. DISC (on the traffic channel, or on the control channel naming the call); a grant or VCALL
 // naming another call on the channel; NXDN_TRUNK_CALL_TIMEOUT with neither a frame nor a grant. An
 // ended call is gone: nothing of it carries into the next call on its channel.
@@ -102,6 +109,11 @@ struct entry {
   bool have_number;
   uint64_t last_number;
   int64_t last_frame;
+  uint64_t tx_serial;         // steps at each transmission's beginning and end
+  uint64_t alias_serial;      // the transmission alias_pending is of
+  uint16_t alias_source;      // the talker its parts are added as
+  bool alias_new;             // CALL_ALIAS to report
+  struct nxdn_alias_pending alias_pending;
 };
 
 struct memory {
@@ -126,9 +138,11 @@ struct nxdn_trunk {
   uint64_t control_hz;
   float control_offset;
   bool control_offset_known;
+  struct nxdn_alias_book *aliases;
 };
 
-static char const *Event_names[] = { "CALL_START", "CALL_UPDATE", "CALL_TALKER", "CALL_END", "SITE", "CONTROL", "OTHER" };
+static char const *Event_names[] = { "CALL_START", "CALL_UPDATE", "CALL_TALKER", "CALL_END", "SITE", "CONTROL", "OTHER",
+  "CALL_ALIAS" };
 static char const *End_names[] = { "none", "disc", "timeout", "new call", "vcall" };
 static char const *Why_names[] = { "followed", "encrypted", "group", "private", "data", "channel", "max calls", "table full" };
 char const *nxdn_trunk_event_name(enum nxdn_trunk_event_type type){
@@ -167,8 +181,9 @@ struct nxdn_trunk *create_nxdn_trunk(struct nxdn_trunk_config const *config,nxdn
     if(t->channels != NULL)
       memcpy(t->channels,t->config.channels,(size_t)t->config.nchannels * sizeof *t->channels);
   }
+  t->aliases = create_nxdn_alias_book();
   if((t->config.nallow > 0 && t->allow == NULL) || (t->config.ndeny > 0 && t->deny == NULL)
-     || (t->config.nchannels > 0 && t->channels == NULL)){
+     || (t->config.nchannels > 0 && t->channels == NULL) || t->aliases == NULL){
     delete_nxdn_trunk(t);
     return NULL;
   }
@@ -187,6 +202,7 @@ void delete_nxdn_trunk(struct nxdn_trunk *t){
   free(t->allow);
   free(t->deny);
   free(t->channels);
+  delete_nxdn_alias_book(t->aliases);
   free(t);
 }
 
@@ -294,6 +310,10 @@ static void call_event(struct nxdn_trunk *t,struct entry *en,enum nxdn_trunk_eve
   e.key_id = c->key_id;
   e.end_reason = reason;
   e.flags = extra;
+  en->alias_new = false; // this event says it
+  memcpy(e.alias,c->alias,sizeof e.alias);
+  if(c->alias[0] != '\0' && c->alias_verified)
+    e.flags |= NXDN_TRUNK_F_ALIAS_VERIFIED;
   if(c->followed && type != NXDN_TRUNK_CALL_END)
     e.flags |= NXDN_TRUNK_F_FOLLOW;
   if(c->emergency)
@@ -319,6 +339,8 @@ static void call_event(struct nxdn_trunk *t,struct entry *en,enum nxdn_trunk_eve
     appendf(e.text,sizeof e.text," dst=%u",c->destination);
   if(c->source != 0)
     appendf(e.text,sizeof e.text," src=%u",c->source);
+  if(c->alias[0] != '\0')
+    appendf(e.text,sizeof e.text," alias \"%s\"%s",c->alias,c->alias_verified ? "" : " (no sum)");
   if(type == NXDN_TRUNK_CALL_TALKER && en->prev_source != 0)
     appendf(e.text,sizeof e.text," (was %u)",en->prev_source);
   describe_chan(e.text,sizeof e.text,c->chan,c->freq_hz);
@@ -405,6 +427,7 @@ static struct entry *new_call(struct nxdn_trunk *t,int64_t now){
 }
 // A new transmission: clear, as the rule says, until its VCALLs say otherwise
 static void begin_transmission(struct entry *en,int64_t now){
+  en->tx_serial++;
   en->c.in_transmission = true;
   en->c.encrypted = false;
   en->c.enc_known = false;
@@ -414,6 +437,8 @@ static void begin_transmission(struct entry *en,int64_t now){
   en->last_frame = now;
 }
 static void end_transmission(struct entry *en){
+  if(en->c.in_transmission)
+    en->tx_serial++;
   en->c.in_transmission = false;
 }
 
@@ -545,6 +570,8 @@ static void finish(struct nxdn_trunk *t,int64_t now){
       en->signature = sig;
       en->grant_refresh = en->moved = false;
     }
+    if(en->alias_new)
+      call_event(t,en,NXDN_TRUNK_CALL_ALIAS,now,0,NXDN_TRUNK_END_NONE);
   }
 }
 
@@ -914,6 +941,43 @@ static struct entry *vcall(struct nxdn_trunk *t,struct entry *en,uint64_t freq_h
   return en;
 }
 
+// Talker aliases (nxdnalias.c): the call's alias is its talker's. The parts follow the call's
+// transmissions and its talker as they stand after the frame
+// The call's alias is now this (NULL: none); CALL_ALIAS when that changes it
+static void set_alias(struct entry *en,struct nxdn_alias const *a){
+  char const *text = a != NULL ? a->text : "";
+  bool const verified = a != NULL && a->verified;
+  if(strcmp(en->c.alias,text) == 0 && en->c.alias_verified == verified)
+    return;
+  snprintf(en->c.alias,sizeof en->c.alias,"%s",text);
+  en->c.alias_verified = verified;
+  en->alias_new = a != NULL; // a talker with none known: its TALKER event says so
+}
+static void take_alias(struct entry *en,struct nxdn_alias const *a){
+  if(a->source == en->c.source)
+    set_alias(en,a);
+}
+static void alias_frame(struct nxdn_trunk *t,struct entry *en,struct nxdn_trunk_frame const *f){
+  struct nxdn_alias a;
+  if(en->alias_serial != en->tx_serial || en->alias_pending.transmission == 0){
+    nxdn_alias_transmission(t->aliases,&en->alias_pending);
+    en->alias_serial = en->tx_serial;
+    en->alias_source = 0;
+  }
+  if(en->c.source != en->alias_source){
+    // another talker: the alias already known for it, or none until its parts come
+    en->alias_source = en->c.source;
+    set_alias(en,nxdn_alias_lookup(t->aliases,en->c.source));
+    if(nxdn_alias_source(t->aliases,&en->alias_pending,en->alias_source,&a))
+      take_alias(en,&a);
+  }
+  for(int i=0; i < f->nmsgs; i++){
+    struct nxdn_alias_part part;
+    if(nxdn_alias_part_of(f->msgs[i],&part) && nxdn_alias_add(t->aliases,&en->alias_pending,&part,en->alias_source,&a))
+      take_alias(en,&a);
+  }
+}
+
 int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_frame const *f,int64_t now){
   begin(t,now);
   memset(&t->label,0,sizeof t->label);
@@ -995,6 +1059,7 @@ int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_f
     }
   }
   if(en != NULL){
+    alias_frame(t,en,f);
     en->c.last_activity = now;
     en->last_frame = now;
     en->have_number = true;

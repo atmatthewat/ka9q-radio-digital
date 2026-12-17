@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "nxdnmsg.h"
+#include "nxdnalias.h"
 
 // As p25trunk.h: nothing here does I/O, keeps a clock or allocates after create_nxdn_trunk(). The
 // caller passes every message and the time (nanoseconds, any epoch, never decreasing) and is told
@@ -73,6 +74,7 @@ enum nxdn_trunk_event_type {
   NXDN_TRUNK_SITE,            // site identity, services, control channels or a neighbour site learned or changed
   NXDN_TRUNK_CONTROL,         // control channel messages started arriving, or stopped (F_LOST)
   NXDN_TRUNK_OTHER,           // a grant that cannot be placed, a status message and the like, for the log
+  NXDN_TRUNK_CALL_ALIAS,      // the call's alias (its talker's) became known or changed, and no other event said so
 };
 
 enum nxdn_trunk_call_type {
@@ -116,6 +118,7 @@ enum nxdn_trunk_why {         // why a call is not followed
 #define NXDN_TRUNK_F_ADJACENT   0x0800  // SITE: a neighbour site
 #define NXDN_TRUNK_F_TRAFFIC    0x1000  // START: found on a traffic channel, not granted
 #define NXDN_TRUNK_F_SEED       0x2000  // START: seed_offset_hz is the control channel's carrier offset
+#define NXDN_TRUNK_F_ALIAS_VERIFIED 0x4000 // calls: the alias carried its sum, and it was right
 
 struct nxdn_trunk_event {
   enum nxdn_trunk_event_type type;
@@ -136,6 +139,7 @@ struct nxdn_trunk_event {
   float seed_offset_hz;       // START with F_SEED
   uint32_t location;          // SITE: the site's (or the neighbour's) Location ID
   int ran;                    // SITE: the site's RAN
+  char alias[NXDN_ALIAS_TEXT]; // calls: the talker's alias, "" if none is known
   char text[200];             // one log line, no newline
 };
 typedef void (*nxdn_trunk_handler)(void *arg,struct nxdn_trunk_event const *event);
@@ -194,6 +198,8 @@ struct nxdn_trunk_call {
   int64_t started;
   int64_t last_activity;      // last frame, or start
   int64_t last_grant;         // INT64_MIN if never granted
+  char alias[NXDN_ALIAS_TEXT]; // the talker's (nxdnalias.h), "" if none is known
+  bool alias_verified;
 };
 
 struct nxdn_trunk_adjacent {
