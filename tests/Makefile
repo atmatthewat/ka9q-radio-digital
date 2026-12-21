@@ -8,23 +8,62 @@ TOP := $(abspath ..)
 include $(TOP)/ka9q.mk
 
 SRC := $(TOP)/src
-override CPPFLAGS += -iquote $(SRC) -iquote $(abspath .)
+override CPPFLAGS += -iquote $(SRC) $(MBELIB_CPPFLAGS)
 BIN := bin
+TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
-# Each test: its program, the libraries it links from ../src, and its arguments (see the
-# sections below)
-TESTS :=
+# p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
+# Reed-Solomon margin, symbol timing, channel requests
+P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest
+ifneq ($(HAS_MBELIB),1)
+P25_TESTS += nombetest
+endif
+ARGS_p25-proptest := 20000
+# the fixed framer's expectations (the test also knew the framer before its fixes)
+$(BIN)/p25-framertest: override CPPFLAGS += -DAFTER=1
+ARGS_p25-framertest := 20000000 100000
+
+DMR_TESTS :=
+
+NXDN_TESTS :=
+
+TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS))
 
 .PHONY: test clean
 test: $(addprefix run-,$(TESTS))
-	@echo "make test: $(words $(TESTS)) test programs passed"
+	@echo "make test: all $(words $(TESTS)) test programs passed"
 
 run-%: $(BIN)/%
 	@echo "== $*"
-	@$(BIN)/$* $(ARGS_$*)
+	@$(BIN)/$* $(ARGS_$*) > $(BIN)/$*.out 2>&1 || { cat $(BIN)/$*.out; echo "FAILED: $*"; exit 1; }
+	@tail -1 $(BIN)/$*.out
+
+LINK = $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(filter-out $(KA9Q_DEPS),$(filter %.o,$^)) $(TESTLIBS) $(KA9Q_LIBS) \
+	$(MBELIB_LIBS) -liniparser $(LDLIBS)
+
+$(BIN)/p25-%: p25/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/dmr-%: dmr/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/nxdn-%: nxdn/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+# The generator is the yardstick: built without the fast math the decoders use
+$(BIN)/nxdngen.o: nxdn/nxdngen.c nxdn/nxdngen.h | $(BIN)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off -c -o $@ $<
+
+$(TESTLIBS):
+	$(MAKE) -C $(SRC)
 
 $(BIN):
 	mkdir -p $@
 
 clean:
 	rm -rf $(BIN)
+
+-include $(wildcard $(BIN)/*.d)
