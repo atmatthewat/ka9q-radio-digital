@@ -1,0 +1,182 @@
+// seam: a vocoder back end added from vocoder.h alone gets its speech out. Linked with the stand-in
+// back end (vocoder_pattern.c), whose 20 ms say which frame they came from, P25 Phase 1 and Phase 2
+// voice units go in to the audio module, and the RTP packets it sends (sendto() captured) must
+// carry the stand-in's frames in order, with the frame rules applied on our side of the seam:
+// repeats, a lost voice unit repeated then muted, an invalid IMBE frame and a silent AMBE+2 frame
+// Copyright 2026, Matthew Kaufman, KA6SQG
+#include <sys/types.h>
+#include <sys/socket.h>
+static ssize_t capture(int fd,void const *buf,size_t len,int flags,struct sockaddr const *to,socklen_t tolen);
+#define sendto capture
+#include "p25audio.c"
+#undef sendto
+#include "vocoder_pattern.h"
+
+// What a speech packet should hold: the stand-in's frame, or zeros (muted)
+struct expect {
+  bool zeros;
+  int codec;
+  uint16_t id;
+  bool repeat;
+};
+static struct expect Want[64];
+static int Nwant;
+static int Ngot,Fails;
+
+static void want(int codec,uint16_t id,bool repeat){
+  Want[Nwant++] = (struct expect){ .codec = codec, .id = id, .repeat = repeat };
+}
+static void want_zeros(void){
+  Want[Nwant++] = (struct expect){ .zeros = true };
+}
+
+static ssize_t capture(int fd,void const *buf,size_t len,int flags,struct sockaddr const *to,socklen_t tolen){
+  (void)fd; (void)flags; (void)to; (void)tolen;
+  uint8_t const *p = buf;
+  if(len != RTP_MIN_SIZE + 2 * P25_AUDIO_FRAME || p[0] == STATUS)
+    return (ssize_t)len; // status
+  int16_t pcm[P25_AUDIO_FRAME];
+  for(int i=0; i < P25_AUDIO_FRAME; i++)
+    pcm[i] = (int16_t)(p[RTP_MIN_SIZE + 2 * i] << 8 | p[RTP_MIN_SIZE + 2 * i + 1]);
+  int const n = Ngot++;
+  if(n >= Nwant){
+    printf("FAIL packet %d: not expected\n",n);
+    Fails++;
+    return (ssize_t)len;
+  }
+  struct expect const *w = &Want[n];
+  bool ok = true;
+  if(w->zeros){
+    for(int i=0; i < P25_AUDIO_FRAME; i++)
+      ok &= pcm[i] == 0;
+  } else {
+    ok = pcm[0] == PATTERN_MAGIC && pcm[1] == w->codec && (uint16_t)pcm[2] == w->id && pcm[3] == w->repeat;
+    for(int i=4; i < P25_AUDIO_FRAME; i++)
+      ok &= pcm[i] == (int16_t)(w->id ^ i);
+  }
+  if(!ok){
+    printf("FAIL packet %d: got %04x %d %04x %d, wanted %s %d %04x %d\n",n,(uint16_t)pcm[0],pcm[1],(uint16_t)pcm[2],pcm[3],
+	   w->zeros ? "zeros" : "frame",w->codec,w->id,w->repeat);
+    Fails++;
+  }
+  return (ssize_t)len;
+}
+
+static void set_id(uint8_t *bits,uint16_t id){
+  for(int i=0; i < 16; i++)
+    bits[i] = (uint8_t)(id >> (15 - i) & 1);
+}
+
+static void check(char const *what,int sent){
+  bool const ok = Ngot == Nwant && Ngot == sent;
+  printf("%s %s: %d speech packets, %d expected\n",ok ? "ok  " : "FAIL",what,Ngot,Nwant);
+  Fails += !ok;
+  Ngot = Nwant = 0;
+}
+
+static struct p25_audio_group G;
+
+// Phase 1 (IMBE): an LDU of clean frames, one with a repeat and an invalid frame, a lost LDU, and
+// clean frames again
+static void phase1(void){
+  struct p25_audio *a = p25_audio_create(&G,NULL,1000);
+  if(a == NULL){
+    printf("FAIL phase 1: no p25_audio\n");
+    Fails++;
+    return;
+  }
+  int64_t when = 1700000000LL * BILLION;
+  uint64_t dibit = 100000;
+  for(int u=0; u < 4; u++){
+    if(u == 2){ // lost: its nine frames repeated three times, then muted
+      for(int i=0; i < 3; i++)
+	want(VOCODER_IMBE,0x2008,true);
+      for(int i=3; i < P25_IMBE_FRAMES; i++)
+	want_zeros();
+      continue;
+    }
+    struct p25_ldu ldu;
+    memset(&ldu,0,sizeof ldu);
+    ldu.duid = u & 1 ? P25_DUID_LDU2 : P25_DUID_LDU1;
+    for(int i=0; i < P25_IMBE_FRAMES; i++){
+      struct p25_imbe *f = &ldu.voice[i];
+      uint16_t id = (uint16_t)(0x1000 * (u + 1) + i);
+      if(u == 1 && i == 0){
+	f->e0 = 2; // TIA-102.BABA: e0 >= 2 and eT >= 10 + 40 eR: repeated
+	f->total = 12;
+	want(VOCODER_IMBE,0x1008,true);
+      } else if(u == 1 && i == 1){
+	id = PATTERN_REFUSE << 8; // the stand-in says invalid: repeated
+	want(VOCODER_IMBE,0x1008,true);
+      } else
+	want(VOCODER_IMBE,id,false);
+      set_id(f->u,id);
+    }
+    struct p25_frame fr = { .duid = ldu.duid, .nac = 0x293, .ldu = &ldu, .dibit = dibit + (uint64_t)u * 864 };
+    p25_audio_unit(a,&fr,when + u * 180 * 1000000LL,P25_AUDIO_UNLABELLED);
+  }
+  struct p25_audio_stats s;
+  p25_audio_get_stats(a,&s);
+  check("phase 1, IMBE",(int)s.packets);
+  p25_audio_destroy(a);
+}
+
+// Phase 2 (AMBE+2): a 4V of clean frames, then one with a frame repeated (more than three bits
+// corrected in u0 and u1) and a silent one
+static void phase2(void){
+  struct p25_audio *a = p25_audio_create(&G,NULL,2000);
+  if(a == NULL){
+    printf("FAIL phase 2: no p25_audio\n");
+    Fails++;
+    return;
+  }
+  int64_t const start = 1700001000LL * BILLION;
+  for(int k=0; k < 2; k++){
+    struct p25p2_ambe v[4];
+    memset(v,0,sizeof v);
+    for(int i=0; i < 4; i++){
+      uint16_t id = (uint16_t)(0x4000 + 0x100 * k + i);
+      if(k == 1 && i == 0){
+	v[i].data_errors[0] = 2;
+	v[i].data_errors[1] = 2;
+	want(VOCODER_AMBE2,0x4003,true);
+      } else if(k == 1 && i == 1){
+	id = PATTERN_REFUSE << 8; // the stand-in says silent: silence, and a reset
+	want_zeros();
+      } else
+	want(VOCODER_AMBE2,id,false);
+      set_id(v[i].bits,id);
+    }
+    struct p25p2_burst b;
+    memset(&b,0,sizeof b);
+    b.duid = P25P2_DUID_4V;
+    b.superframe_slot = 2 * k;
+    b.dibit = 50000 + (uint64_t)(2 * k) * 180;
+    b.nframes = 4;
+    b.voice = v;
+    b.color_code = -1;
+    b.ultraframe = -1;
+    p25_audio_burst(a,&b,start + (int64_t)(b.dibit + 180) * BILLION / 6000,P25_AUDIO_UNLABELLED);
+  }
+  struct p25_audio_stats s;
+  p25_audio_get_stats(a,&s);
+  check("phase 2, AMBE+2",(int)s.packets);
+  p25_audio_destroy(a);
+}
+
+int main(void){
+  char const *imbe = p25_vocoder_name(P25_CODEC_IMBE);
+  char const *ambe = p25_vocoder_name(P25_CODEC_AMBE2);
+  bool const named = imbe != NULL && ambe != NULL && strcmp(imbe,PATTERN_NAME) == 0 && strcmp(ambe,PATTERN_NAME) == 0;
+  printf("%s the vocoder is the stand-in: %s\n",named ? "ok  " : "FAIL",imbe != NULL ? imbe : "(none)");
+  Fails += !named;
+  pthread_mutex_init(&G.lock,NULL);
+  G.fd = -1;
+  G.pt = 125;
+  G.data.ss_family = AF_INET;
+  G.status.ss_family = AF_INET;
+  phase1();
+  phase2();
+  printf("%s\n",Fails == 0 ? "ALL PASS" : "FAILED");
+  return Fails != 0;
+}

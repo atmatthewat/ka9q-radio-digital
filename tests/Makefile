@@ -34,7 +34,13 @@ DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_
 # the NXDN specification (nxdngen.c)
 NXDN_TESTS := trunk alias rx
 
-TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS))
+# vocoder/: the vocoder seam, with a stand-in back end (vocoder_pattern.c) linked in ahead of the
+# tree's, whichever VOCODER built it; make VOCODER=tests/vocoder/vocoder_pattern.c builds the whole
+# tree with it
+VOCODER_TESTS := seam
+
+TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) \
+	$(addprefix vocoder-,$(VOCODER_TESTS))
 
 .PHONY: test clean
 test: $(addprefix run-,$(TESTS))
@@ -66,6 +72,12 @@ $(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_D
 
 $(BIN)/nxdn-%: nxdn/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
+
+$(BIN)/vocoder-seam: vocoder/seam.c $(BIN)/vocoder_pattern.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/vocoder_pattern.o: vocoder/vocoder_pattern.c | $(BIN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 # The generator is the yardstick: built without the fast math the decoders use
 $(BIN)/nxdngen.o: nxdn/nxdngen.c nxdn/nxdngen.h | $(BIN)
