@@ -6,6 +6,8 @@
 #   make KA9Q_RADIO=dir       against the ka9q-radio source checkout in dir (default ../ka9q-radio
 #                             when pkg-config doesn't know ka9q-radio)
 #   make test                 the self-tests (no recordings, no radiod)
+#   make VOCODER=...          the vocoder back end: mbelib, none, or a back end's .c file
+#                             (default mbelib if mbelib.h is found, else none; see ka9q.mk)
 #   make install [DESTDIR=]   the daemons, man pages, systemd units and config examples, where
 #                             ka9q-radio puts its own
 #   make uninstall [DESTDIR=]
@@ -28,16 +30,16 @@ INSTALL_DIRS = $(pkgdatadir)/examples/fragments $(pkgdatadir)/examples $(pkgdata
 all: src $(addprefix service/,$(SERVICES))
 
 src:
-	$(MAKE) -C src
+	$(MAKE) -C src VOCODER=$(VOCODER_ARG)
 
 test: src
-	$(MAKE) -C tests
+	$(MAKE) -C tests VOCODER=$(VOCODER_ARG)
 
 service/%.service: service/%.service.in Makefile
 	sed -e 's|@bindir@|$(bindir)|g' -e 's|@sbindir@|$(sbindir)|g' $< > $@
 
 install: all
-	$(MAKE) -C src install
+	$(MAKE) -C src VOCODER=$(VOCODER_ARG) install
 	install -d -m 0755 $(DESTDIR)$(mandir)/man8 $(DESTDIR)$(systemdunitdir) \
 		$(DESTDIR)$(pkgdatadir)/examples/fragments
 	install -m 0644 $(PAGES8) $(DESTDIR)$(mandir)/man8
@@ -49,7 +51,7 @@ install: all
 # Directories are removed only when empty: under DESTDIR all the way up to it, otherwise only
 # the ones ka9q-radio-digital shares with no other package's files
 uninstall:
-	$(MAKE) -C src uninstall
+	$(MAKE) -C src VOCODER=$(VOCODER_ARG) uninstall
 	rm -f $(addprefix $(DESTDIR)$(mandir)/man8/,$(notdir $(PAGES8)))
 	rm -f $(addprefix $(DESTDIR)$(systemdunitdir)/,$(SERVICES))
 	rm -f $(addprefix $(DESTDIR)$(pkgdatadir)/examples/,$(EXAMPLES))
@@ -62,6 +64,6 @@ uninstall:
 	if [ -z "$(DESTDIR)" ] && command -v systemctl >/dev/null; then systemctl daemon-reload; fi
 
 clean:
-	$(MAKE) -C src clean
-	$(MAKE) -C tests clean
+	$(MAKE) -C src VOCODER=$(VOCODER_ARG) clean
+	$(MAKE) -C tests VOCODER=$(VOCODER_ARG) clean
 	rm -f $(addprefix service/,$(SERVICES))

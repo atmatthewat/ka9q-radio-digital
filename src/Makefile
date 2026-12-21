@@ -14,9 +14,7 @@ LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o
 # P25 Phase 1 and Phase 2; p25audio.o (voice output and the vocoder) and the AMBE+2 and IMBE
 # channel decoders are used by the other modes too
 LIBP25 = p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o p25audio.o \
-	$(VOCODER_OBJ)
-# The vocoder back end (vocoder.h): mbelib's when mbelib.h is found, else none
-VOCODER_OBJ = $(if $(filter 1,$(HAS_MBELIB)),vocoder_mbelib.o,vocoder_none.o)
+	vocoder.o
 LIBDMR = dmrfec.o dmrtypes.o dmrrx.o dmrsink.o dmrmsg.o dmrcall.o dmrcsbk.o dmrsite.o dmrdata.o dmrdataapp.o \
 	dmrpacket.o dmrchan.o dmraudio.o dmrvote.o
 LIBNXDN = nxdnfec.o nxdnframe.o nxdnmsg.o nxdnrx.o nxdntrunk.o nxdnalias.o nxdnaudio.o
@@ -28,13 +26,13 @@ OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) p25d.o dmrd.o nxdnd.o
 all: $(DAEMONS) $(LIBS)
 
 p25d: p25d.o libp25.a libdigital.a $(KA9Q_DEPS)
-	$(CC) $(LDFLAGS) -o $@ p25d.o libp25.a libdigital.a $(KA9Q_LIBS) $(MBELIB_LIBS) $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ p25d.o libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) $(LDLIBS)
 
 dmrd: dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_DEPS)
-	$(CC) $(LDFLAGS) -o $@ dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_LIBS) $(MBELIB_LIBS) -liniparser $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)
 
 nxdnd: nxdnd.o libnxdn.a libp25.a libdigital.a $(KA9Q_DEPS)
-	$(CC) $(LDFLAGS) -o $@ nxdnd.o libnxdn.a libp25.a libdigital.a $(KA9Q_LIBS) $(MBELIB_LIBS) -liniparser $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ nxdnd.o libnxdn.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)
 
 libdigital.a: $(LIBDIGITAL)
 libp25.a: $(LIBP25)
@@ -47,6 +45,16 @@ $(LIBS):
 %.o: %.c $(KA9Q_HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
+# The vocoder back end that ka9q.mk chose (VOCODER=), compiled as vocoder.o wherever its file is.
+# vocoder.id names it with its flags, and is rewritten when they change, so that a change rebuilds
+# vocoder.o and relinks what uses it
+VOCODER_ID := $(strip $(VOCODER_SRC) $(VOCODER_CPPFLAGS) $(VOCODER_LIBS))
+ifneq ($(shell cat vocoder.id 2>/dev/null),$(VOCODER_ID))
+  $(shell echo '$(VOCODER_ID)' > vocoder.id)
+endif
+vocoder.o: $(VOCODER_SRC) vocoder.id $(KA9Q_HEADERS)
+	$(CC) -iquote $(TOP)/src $(CPPFLAGS) $(VOCODER_CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
 install: all
 	install -d -m 0755 $(DESTDIR)$(sbindir)
 	install -m 0755 $(DAEMONS) $(DESTDIR)$(sbindir)
@@ -55,7 +63,7 @@ uninstall:
 	rm -f $(addprefix $(DESTDIR)$(sbindir)/,$(DAEMONS))
 
 clean:
-	rm -f *.o *.a *.d $(DAEMONS)
+	rm -f *.o *.a *.d $(DAEMONS) vocoder.id
 
 # keep all .o files
 .SECONDARY:

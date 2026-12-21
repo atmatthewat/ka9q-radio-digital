@@ -103,10 +103,34 @@ IS_GCC_NOT_CLANG := $(shell \
 	$(CC) -dM -E - < /dev/null 2>/dev/null | \
 	awk '/__GNUC__/ { gcc=1 } /__clang__/ { clang=1 } END { if (gcc && !clang) print "yes" }')
 
-# mbelib (github.com/szechyjs/mbelib), optional: the IMBE and AMBE+2 vocoders for voice output
-HAS_MBELIB := $(shell printf '\043include <mbelib.h>\n' | $(CC) $(CPPFLAGS) $(INCLUDES) -E - >/dev/null 2>&1 && echo 1)
-ifeq ($(HAS_MBELIB),1)
-  MBELIB_LIBS = -lmbe
+# The vocoder for voice output: one back end (src/vocoder.h), chosen with VOCODER=
+#   mbelib     src/vocoder_mbelib.c, on mbelib (github.com/szechyjs/mbelib): IMBE and AMBE+2
+#   none       src/vocoder_none.c: no speech (everything else works)
+#   file.c     another back end: the path of its C file, anywhere (absolute, or from where make runs)
+# VOCODER_CPPFLAGS are added when the back end is compiled, VOCODER_LIBS when the daemons and tests
+# are linked (default -lmbe for mbelib). Without VOCODER: mbelib if mbelib.h is found, else none
+VOCODER ?=
+VOCODER_CPPFLAGS ?=
+ifeq ($(strip $(VOCODER)),)
+  HAS_MBELIB := $(shell printf '\043include <mbelib.h>\n' | $(CC) $(CPPFLAGS) $(INCLUDES) -E - >/dev/null 2>&1 && echo 1)
+  override VOCODER := $(if $(HAS_MBELIB),mbelib,none)
+endif
+ifeq ($(VOCODER),mbelib)
+  VOCODER_SRC := $(TOP)/src/vocoder_mbelib.c
+  VOCODER_LIBS ?= -lmbe
+else ifeq ($(VOCODER),none)
+  VOCODER_SRC := $(TOP)/src/vocoder_none.c
+else
+  VOCODER_SRC := $(abspath $(VOCODER))
+endif
+VOCODER_LIBS ?=
+# What the top makefile hands the others: a path made absolute, since they run in src and tests
+VOCODER_ARG := $(if $(filter mbelib none,$(VOCODER)),$(VOCODER),$(VOCODER_SRC))
+ifeq ($(wildcard $(VOCODER_SRC)),)
+  ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
+    $(error VOCODER=$(VOCODER): there is no $(VOCODER_SRC). Say VOCODER=mbelib, VOCODER=none, \
+      or VOCODER=/path/to/backend.c)
+  endif
 endif
 
 ifeq ($(BUILD),debug)

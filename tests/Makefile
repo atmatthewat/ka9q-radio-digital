@@ -16,7 +16,7 @@ TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
 # Reed-Solomon margin, symbol timing, channel requests
 P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest frameenc
-ifneq ($(HAS_MBELIB),1)
+ifeq ($(VOCODER),none)
 P25_TESTS += nombetest
 endif
 ARGS_p25-proptest := 20000
@@ -46,7 +46,7 @@ run-%: $(BIN)/%
 	@tail -1 $(BIN)/$*.out
 
 LINK = $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(filter-out $(KA9Q_DEPS),$(filter %.o,$^)) $(TESTLIBS) $(KA9Q_LIBS) \
-	$(MBELIB_LIBS) -liniparser $(LDLIBS)
+	$(VOCODER_LIBS) -liniparser $(LDLIBS)
 
 $(BIN)/p25-%: p25/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
