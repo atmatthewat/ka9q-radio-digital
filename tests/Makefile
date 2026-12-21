@@ -48,28 +48,31 @@ run-%: $(BIN)/%
 LINK = $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(filter-out $(KA9Q_DEPS),$(filter %.o,$^)) $(TESTLIBS) $(KA9Q_LIBS) \
 	$(MBELIB_LIBS) -liniparser $(LDLIBS)
 
-$(BIN)/p25-%: p25/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+$(BIN)/p25-%: p25/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 
-$(BIN)/dmr-%: dmr/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+$(BIN)/dmr-%: dmr/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 
 # the packet data unit tests: unit_data.c and its burst builders
-$(BIN)/dmr-unit: dmr/unit/unit_data.c $(BIN)/builder.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+$(BIN)/dmr-unit: dmr/unit/unit_data.c $(BIN)/builder.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 
 $(BIN)/builder.o: dmr/unit/builder.c dmr/unit/builder.h | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+$(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 
-$(BIN)/nxdn-%: nxdn/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+$(BIN)/nxdn-%: nxdn/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 
 # The generator is the yardstick: built without the fast math the decoders use
 $(BIN)/nxdngen.o: nxdn/nxdngen.c nxdn/nxdngen.h | $(BIN)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off -c -o $@ $<
+
+$(BIN)/globals.o: globals.c | $(BIN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(TESTLIBS):
 	$(MAKE) -C $(SRC)
