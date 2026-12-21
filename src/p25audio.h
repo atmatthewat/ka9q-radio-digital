@@ -58,7 +58,11 @@ enum {
   P25_FRAME_IMBE_SIZE = P25_FRAME_HEADER + 11 + 18, // 50
   P25_FRAME_AMBE2_SIZE = P25_FRAME_HEADER + 7 + 9,  // 37
 };
-#define P25_FRAME_ENCODING UNUSED_ENCODING // rtp.h's sentinel: no tool built from this tree takes it as PCM
+// The encoding the frame streams' status says is the number 12 on the wire, whichever ka9q-radio headers
+// this is built against: newer ones name it VOCODER_FRAMES, older ones have their UNUSED_ENCODING sentinel
+// there. Neither name can be used: an enum constant can't be tested with #ifdef, and the sentinel moves
+// up when an encoding is added. No ka9q-radio tool takes 12 as PCM
+#define P25_FRAME_ENCODING ((enum encoding)12)
 
 // Output: one multicast destination shared by every channel, one stream (SSRC) per channel
 // Data goes to port 5004 and status to 5006 of the same group, from one socket, as radiod sends them

@@ -14,7 +14,7 @@ TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
 # Reed-Solomon margin, symbol timing, channel requests
-P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest
+P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest frameenc
 ifneq ($(HAS_MBELIB),1)
 P25_TESTS += nombetest
 endif
@@ -80,3 +80,6 @@ clean:
 	rm -rf $(BIN)
 
 -include $(wildcard $(BIN)/*.d)
+
+# keep the test programs between runs
+.SECONDARY:
