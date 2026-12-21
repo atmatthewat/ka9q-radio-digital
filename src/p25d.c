@@ -279,7 +279,8 @@ struct vchan {
 };
 
 // One per control channel: its trunking logic and the calls followed from it
-// Lock order: Sites_mutex, then a site's lock, then Ctl_mutex. Output_mutex is taken alone
+// Lock order: Sites_mutex, then a site's lock, then Ctl_mutex. More than one site's lock at a time only
+// with Sites_mutex held (release_channel()). Output_mutex is taken alone
 struct site {
   struct site *next;         // in Sites (Sites_mutex)
   struct sockaddr_storage sender; // the control channel: radiod's address and port, and the SSRC (fixed)
@@ -418,6 +419,7 @@ static int64_t decoder_time(struct decoder const *dp,uint64_t sample);
 static void observe_status(struct session *sp);
 static struct site *get_site(struct session const *sp);
 static void site_unlock(struct site *site,struct decoder *dp,int nwork);
+static void release_channel(struct site const *site,uint32_t ssrc);
 static void log_line(uint32_t ssrc,double frequency,int64_t when,char const *fmt,...) __attribute__((format(printf,4,5)));
 static void control_message(struct decoder *dp,uint64_t sample,struct p25_msg const *msg);
 static struct site *control_claim(struct decoder *dp,uint16_t nac,struct p25_msg const *msg,uint64_t sample);
@@ -1027,8 +1029,8 @@ static void status_line(struct decoder const *dp){
 // that says what to do with each voice unit. The trunking logic reports what happened through
 // trunk_event(), which only copies the event: whoever called into the logic acts on the events
 // (bookkeeping under the site's lock, then log lines and commands to radiod after letting it go),
-// so no lock is held while writing the log or sending, and the site lock is never taken while
-// holding Ctl_mutex.
+// so no lock is held while writing the log or sending (but for a release: release_channel()), and
+// the site lock is never taken while holding Ctl_mutex.
 //
 // Sites. A site is one control channel: its trunking logic, the calls the logic reported as p25d
 // acts on them (struct fcall: whether a channel was asked for, its SSRC, the counts for the end
@@ -1122,9 +1124,11 @@ static void status_line(struct decoder const *dp){
 // the channel is in use; the channel's thread finds its site's entry gone and another site's
 // there, and is linked anew to that site as a new channel would be (voice_moved()). So the old
 // site never releases it under the new one's call. If the other site has a call on it at that
-// moment (co-channel sites, both heard), nothing changes: the thread stays with that site, and
-// the second call gets no voice and ends by timeout (or, once the first call has ended and its
-// site only keeps the channel, the second site's next request for it takes it over as above).
+// moment (co-channel sites, both heard), the thread stays with that site, and the second call gets
+// no voice and ends by timeout (or, once the first call has ended and its site only keeps the
+// channel, the second site's next request for it takes it over as above). Whichever site is done
+// with the channel first leaves it to the other: release_channel() releases it only when no other
+// site has an entry for it, so neither can end it under the other's call.
 
 // Find or create the chanctl handle for the radiod that sent this status, and show it the status.
 // For a control channel, also keep its site's handle and channel format current. Input thread
@@ -1684,6 +1688,36 @@ static void take_over(struct site const *site,uint32_t ssrc){
   pthread_mutex_unlock(&Sites_mutex);
 }
 
+// This site no longer needs the channel 'ssrc' (its own entry for it is gone): release it, unless
+// another site on the same radiod has a call on it or keeps it, whose it then is (see "Two systems, one
+// frequency"). Without any site's lock held. The other sites' locks are held, all of them, until the
+// release is sent: a site makes its entry under its lock and sends its request after letting go of
+// it, so either the entry is seen here, or the request comes after the release and revives the channel
+static void release_channel(struct site const *site,uint32_t ssrc){
+  bool needed = false;
+  pthread_mutex_lock(&Sites_mutex);
+  for(struct site *s = Sites; s != NULL; s = s->next){
+    if(s == site)
+      continue;
+    pthread_mutex_lock(&s->lock);
+    pthread_mutex_lock(&Ctl_mutex);
+    bool const same_radio = s->ctl != NULL && s->ctl == site->ctl;
+    pthread_mutex_unlock(&Ctl_mutex);
+    if(same_radio && vchan_ssrc(s,ssrc) != NULL)
+      needed = true;
+  }
+  if(!needed){
+    pthread_mutex_lock(&Ctl_mutex);
+    if(site->ctl != NULL)
+      chanctl_release(site->ctl,ssrc);
+    pthread_mutex_unlock(&Ctl_mutex);
+  }
+  for(struct site *s = Sites; s != NULL; s = s->next)
+    if(s != site)
+      pthread_mutex_unlock(&s->lock);
+  pthread_mutex_unlock(&Sites_mutex);
+}
+
 // Let go of the site's lock, then do what its events (and 'nwork' items already queued) called for
 static void site_unlock(struct site *site,struct decoder *dp,int nwork){
   nwork = take_events(dp,site,nwork);
@@ -1746,10 +1780,7 @@ static void site_unlock(struct site *site,struct decoder *dp,int nwork){
 	    again = true;
 	if(again)
 	  break;
-	pthread_mutex_lock(&Ctl_mutex);
-	if(site->ctl != NULL)
-	  chanctl_release(site->ctl,w->ssrc);
-	pthread_mutex_unlock(&Ctl_mutex);
+	release_channel(site,w->ssrc);
       }
       break;
     case WORK_REFRESH:
