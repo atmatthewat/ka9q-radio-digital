@@ -42,7 +42,8 @@ else
         Say make KA9Q_RADIO=/path/to/ka9q-radio, or install ka9q-radio's development files)
     endif
   endif
-  KA9Q_CPPFLAGS := -I$(KA9Q_SRC)
+  # -iquote, not -I: its src/ has headers named like system ones (sched.h)
+  KA9Q_CPPFLAGS := -iquote $(KA9Q_SRC)
   KA9Q_DEPS := $(KA9Q_SRC)/avahi.o $(KA9Q_SRC)/libstatus.a $(KA9Q_SRC)/libdsp.a $(KA9Q_SRC)/libradio.a
   KA9Q_HEADERS := $(KA9Q_SRC)/config_paths.h
   KA9Q_LIBS := $(KA9Q_DEPS) -lm -lpthread
