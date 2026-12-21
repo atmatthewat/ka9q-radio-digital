@@ -17,7 +17,6 @@
 #include <string.h>
 #include <locale.h>
 #include <signal.h>
-#include <poll.h>
 #include <getopt.h>
 #include <sysexits.h>
 #include <sys/socket.h>
@@ -27,7 +26,6 @@
 #include "rtp.h"
 #include "status.h"
 #include "radio.h"
-#include "import.h"
 #include "timing.h"
 #include "config.h"
 #include "defaults.h"
@@ -39,16 +37,15 @@
 #include "dmrvote.h"
 #include "dmrpacket.h"
 #include "chanctl.h"
+#include "iqinput.h"
 
 // Theory of operation
 //
-// Threads, sessions and the queue are p25d's (p25d.c, "Theory of operation"): one input thread reads
-// every status and data packet of every input group; a session is one {SSRC, sender address and
-// port}, made by its first status, which says what the payload types mean and gives the stream's
-// clock reference; packets are resequenced in a window of RESEQ, gaps up to Max_fill seconds are
-// filled with zeroes so the receiver's symbol timing holds, and blocks go to the channel's own
-// decode thread through a queue bounded at Max_queue seconds. A session closes after Timeout seconds
-// without data.
+// Threads, sessions and the queue are iqinput.c's: one input thread reads every status and data
+// packet of every input group, and each channel's samples go, in order and with the time of the
+// signal, to the channel's own decode thread (decode_task()). What dmrd does on the input thread
+// besides is keep the radiods' command handles (observe_radio()), look for dark sites (hunt()) and
+// close a followed channel as soon as radiod has let it go.
 //
 // One carrier, both slots. Each channel's decode thread runs one struct dmr_chan (dmrchan.c): the
 // receiver, the burst sink, the message layer and the call tracker of one carrier. A DMR carrier has
@@ -76,22 +73,6 @@
 // and which radiod serves a frequency by asking each in turn until one covers it; a channel dmrd asked
 // for is kept while it carries a wanted call (keep_followed()). A dark site's other repeaters are
 // probed one at a time to find its control or rest channel (hunt()).
-
-#define MAX_MCAST 20   // Maximum number of input groups
-#define RESEQ 32       // Resequencing queue, packets. radiod sends one to three packets per 20 ms block
-
-struct block {
-  struct block *next;
-  uint32_t timestamp;      // RTP timestamp of the first sample
-  bool marker;             // RTP marker: don't fill the gap before this packet
-  double samprate;         // Hz; a change restarts the decoder
-  double frequency;        // Hz, channel frequency from the status stream
-  float bb_power,n0;       // radiod's signal power and noise density for the channel, power ratios
-  float low,high;          // and its filter edges, Hz: passed on in the speech stream's status
-  int64_t time;            // Sender's time of the first sample, ns since GPS epoch; 0 if not yet known
-  int count;               // complex samples
-  float complex samples[]; // I in the real part, Q in the imaginary, as radiod sends them
-};
 
 // One timeslot's transmission, as the voter knows it
 struct slot {
@@ -151,57 +132,10 @@ struct configured_site {
   struct configured_channel *channels;
 };
 
-// One for each channel (SSRC) being decoded
-struct session {
-  struct session *prev;
-  struct session *next;
-  struct sockaddr_storage sender; // radiod's address and port, the same for status and data
-  uint32_t ssrc;
-  uint32_t receiver;              // unique among sessions (two radiods may send one SSRC): the voter's key
-
-  // From the status stream. Written and read only by the input thread
-  chan_t chan;
-  struct frontend frontend;
-  struct pt_table pt_table[128];
-  int samprate;
-  bool warned;
-  int64_t last_status;
-  int64_t last_data;
-
-  // RTP reception, input thread only
-  struct rtp_state rtp;
-  struct block *reseq[RESEQ];
-  int pending;
-
-  // Queue to the decode thread
-  pthread_t thread;
-  bool running;
-  pthread_mutex_t qmutex;
-  pthread_cond_t qcond;
-  struct block *queue;
-  struct block *qtail;
-  int64_t qsamples;
-  atomic_bool terminate;
-
-  atomic_uint_fast64_t packets;
-  atomic_uint_fast64_t drops;
-  atomic_uint_fast64_t dupes;
-  atomic_uint_fast64_t filled;
-  atomic_uint_fast64_t resyncs;
-  atomic_uint_fast64_t overruns;
-  atomic_uint_fast64_t unusable;
-};
-
 // Command line params
 const char *App_path;
 int Verbose;
 static char const *Locale;
-static char const *Input[MAX_MCAST];
-static int Ninputs;
-static char const *Source;
-static struct sockaddr_storage *Source_socket;
-static uint32_t Ssrc;
-static int64_t Timeout = 20;
 static int Update = 10;
 static char const *Output;            // speech output group (--pcm-out), NULL for none
 static char const *Name;              // service name the speech is advertised under; NULL: not advertised
@@ -264,43 +198,16 @@ static struct tg_range Allow[MAX_TG_RANGES],Deny[MAX_TG_RANGES]; // -g, -x
 static int Nallow,Ndeny;
 static int Max_calls;                 // -m: calls followed at once, 0 = no limit
 
-// Tuning constants
-static double const Max_fill = 1.0;   // Fill gaps up to this many seconds with zeroes; resynchronize on longer ones
-static double const Max_queue = 5.0;  // Seconds of samples queued to a decoder before blocks are dropped
-
 // Global variables
-static int Data_fd[MAX_MCAST];
-static int Status_fd[MAX_MCAST];
-static struct session *Sessions;
-static pthread_mutex_t Output_mutex = PTHREAD_MUTEX_INITIALIZER;
-static volatile sig_atomic_t Terminate;
-static volatile sig_atomic_t Signal;
 static struct p25_audio_group *Audio_group;
 static struct p25_audio_group *Packet_group; // NULL without --data-out
 static struct dmr_voter *Voter;       // NULL without --pcm-out or a vocoder
 
-static void closedown(int);
-static void verbosity(int);
-static void input_loop(void);
-static void process_status(int fd);
-static void process_data(int fd);
-static void scan_sessions(int64_t now);
-static void cleanup(void);
-static struct session *lookup_session(struct sockaddr_storage const *sender,uint32_t ssrc);
-static struct session *create_session(struct sockaddr_storage const *sender,uint32_t ssrc);
-static void close_session(struct session *sp,char const *reason);
-static int start_decoder(struct session *sp);
-static void receive_packet(struct session *sp,struct rtp_header const *rtp,uint8_t const *data,int frames,enum encoding encoding);
-static void send_queue(struct session *sp,bool flush);
-static struct block *new_block(struct session const *sp,int count,uint32_t timestamp);
-static void enqueue_block(struct session *sp,struct block *bp);
 static void *decode_task(void *arg);
-static int sample_size(enum encoding encoding);
-static int convert_iq(float complex *out,uint8_t const *in,int frames,enum encoding encoding);
-static int64_t session_time(struct session const *sp,uint32_t timestamp);
-static int calculate_deadline(struct timespec *deadline,int64_t timeout);
-static void log_event(uint32_t ssrc,double frequency,int64_t when,char const *fmt,va_list ap);
-static void session_event(struct session const *sp,int64_t when,char const *fmt,...) __attribute__((format(printf,3,4)));
+static void look_around(int64_t now);
+static char const *followed_gone(struct session const *sp,int64_t now);
+static void decoder_started(struct session *sp);
+static void decoder_stopped(struct session *sp);
 static void decoder_event(struct decoder const *dp,int64_t when,char const *fmt,...) __attribute__((format(printf,3,4)));
 static void voice_frame(void *arg,struct dmr_chan_frame const *f);
 static void voice_event(void *arg,struct dmr_chan_event const *e);
@@ -397,11 +304,7 @@ int main(int argc,char *argv[]){
       }
       break;
     case 'I':
-      if(Ninputs == MAX_MCAST){
-        fprintf(stderr,"Too many multicast addresses; max %d\n",MAX_MCAST);
-        break;
-      }
-      Input[Ninputs++] = optarg;
+      iq_add_input(optarg);
       break;
     case 'l':
       Locale = optarg;
@@ -449,7 +352,7 @@ int main(int argc,char *argv[]){
       Name = optarg;
       break;
     case 'o':
-      Source = optarg;
+      Iq_input.source = optarg;
       break;
     case 'p':
       IP_tos = (int)strtol(optarg,NULL,0);
@@ -465,7 +368,7 @@ int main(int argc,char *argv[]){
         char *ptr = NULL;
         long long const x = strtoll(optarg,&ptr,0);
         if(ptr != optarg)
-          Ssrc = (uint32_t)x;
+          Iq_input.ssrc = (uint32_t)x;
       }
       break;
     case 't':
@@ -473,7 +376,7 @@ int main(int argc,char *argv[]){
         char *ptr = NULL;
         long long const x = strtoll(optarg,&ptr,0);
         if(ptr != optarg && x > 0)
-          Timeout = x;
+          Iq_input.timeout = x;
       }
       break;
     case 'T':
@@ -496,7 +399,7 @@ int main(int argc,char *argv[]){
   setlocale(LC_ALL,Locale);
   setlinebuf(stdout);
   setlinebuf(stderr);
-  if(Ssrc != 0 && Follow){
+  if(Iq_input.ssrc != 0 && Follow){
     if(Verbose)
       fprintf(stderr,"%s: --ssrc given, not following calls\n",App_path);
     Follow = false;
@@ -505,41 +408,26 @@ int main(int argc,char *argv[]){
     load_sites(Sites_file); // exits if it can't be read
 
   for(int i=optind; i < argc; i++){
-    if(Ninputs == MAX_MCAST){
-      fprintf(stderr,"Too many multicast addresses; max %d\n",MAX_MCAST);
+    if(iq_add_input(argv[i]) != 0)
       break;
-    }
-    Input[Ninputs++] = argv[i];
   }
-  if(Ninputs == 0){
+  if(Iq_input.ninputs == 0){
     fprintf(stderr,"Specify at least one I/Q multicast group\n");
     usage();
     exit(EX_USAGE);
   }
   if(p25_vocoder_name(P25_CODEC_AMBE2) == NULL)
     fprintf(stderr,"%s: built without a vocoder (mbelib): no voice output\n",App_path);
-  if(Source != NULL){
-    Source_socket = calloc(1,sizeof(struct sockaddr_storage));
-    assert(Source_socket != NULL);
-    resolve_mcast(Source,Source_socket,0,NULL,0,0);
+  Iq_input.decode = decode_task;
+  Iq_input.scan_interval = BILLION / 4; // often enough for the hunt, and to see a followed channel go
+  Iq_input.scan = look_around;
+  Iq_input.started = decoder_started;
+  Iq_input.stopped = decoder_stopped;
+  if(Follow){
+    Iq_input.status = observe_radio;
+    Iq_input.expired = followed_gone;
   }
-  for(int i=0; i < Ninputs; i++){
-    struct sockaddr_storage sock;
-    char iface[1024];
-    resolve_mcast(Input[i],&sock,DEFAULT_RTP_PORT,iface,sizeof(iface),0);
-    Data_fd[i] = listen_mcast(Source_socket,&sock,iface);
-    resolve_mcast(Input[i],&sock,DEFAULT_STAT_PORT,iface,sizeof(iface),0);
-    Status_fd[i] = listen_mcast(Source_socket,&sock,iface);
-    if(Data_fd[i] == -1 || Status_fd[i] == -1){
-      fprintf(stderr,"Can't set up input from %s, exiting\n",Input[i]);
-      exit(EX_TEMPFAIL);
-    }
-    int const n = 1 << 20;
-    if(setsockopt(Data_fd[i],SOL_SOCKET,SO_RCVBUF,&n,sizeof(n)) == -1)
-      perror("setsockopt");
-    if(Verbose)
-      fprintf(stderr,"%s: listening to %s\n",App_path,Input[i]);
-  }
+  iq_open();
   if(Output != NULL && p25_vocoder_name(P25_CODEC_AMBE2) != NULL){
     if((Audio_group = p25_audio_open(Output,Default_mcast_iface,Mcast_ttl,IP_tos,Name)) == NULL)
       exit(EX_TEMPFAIL);
@@ -554,15 +442,9 @@ int main(int argc,char *argv[]){
     if(Verbose)
       fprintf(stderr,"%s: packet data to %s\n",App_path,Packet_output);
   }
-  signal(SIGINT,closedown);
-  signal(SIGQUIT,closedown);
-  signal(SIGTERM,closedown);
-  signal(SIGPIPE,SIG_IGN);
-  signal(SIGUSR1,verbosity);
-  signal(SIGUSR2,verbosity);
-
-  input_loop();
-  cleanup();
+  iq_catch_signals();
+  iq_input_loop(); // returns on a signal
+  iq_close_sessions("shutdown");
   site_summaries();
   free_sites(); // after every channel has gone: their pending counts are written here
   for(int i=0; i < Nradios; i++)
@@ -575,270 +457,47 @@ int main(int argc,char *argv[]){
   exit((Signal == SIGTERM || Signal == SIGINT) ? EX_OK : EX_SOFTWARE);
 }
 
-static void closedown(int a){
-  Signal = a;
-  Terminate = 1;
-}
-
-static void verbosity(int a){
-  if(a == SIGUSR1)
-    Verbose++;
-  else if(a == SIGUSR2)
-    Verbose = (Verbose <= 0) ? 0 : Verbose - 1;
-}
-
 // ---------------------------------------------------------------------------
-// Input: as p25d's
-
-static void input_loop(void){
-  struct pollfd pfd[2*MAX_MCAST];
-  for(int i=0; i < Ninputs; i++){
-    pfd[2*i].fd = Data_fd[i];
-    pfd[2*i].events = POLLIN;
-    pfd[2*i+1].fd = Status_fd[i];
-    pfd[2*i+1].events = POLLIN;
-  }
-  int64_t last_scan = gps_time_ns();
-  while(!Terminate){
-    int const n = poll(pfd,2*Ninputs,1000);
-    if(n < 0){
-      if(errno == EINTR)
-        continue;
-      perror("poll");
-      break;
-    }
-    for(int i=0; i < Ninputs; i++){
-      if(pfd[2*i+1].revents & (POLLIN|POLLPRI))
-        process_status(Status_fd[i]);
-      if(pfd[2*i].revents & (POLLIN|POLLPRI))
-        process_data(Data_fd[i]);
-    }
-    int64_t const now = gps_time_ns();
-    if(now >= last_scan + BILLION / 4){
-      scan_sessions(now);
-      last_scan = now;
-    }
-  }
-}
-
-static void process_status(int fd){
-  uint8_t buffer[PKTSIZE];
-  struct sockaddr_storage sender;
-  socklen_t socksize = sizeof(sender);
-  ssize_t const length = recvfrom(fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
-  if(length < 0){
-    if(errno != EINTR)
-      perror("recvfrom status");
-    return;
-  }
-  if(length < 3 || buffer[0] != STATUS)
-    return;
-  uint32_t const ssrc = get_ssrc(buffer+1,length-1);
-  if(ssrc == 0)
-    return;
-  if(Ssrc != 0 && ssrc != Ssrc)
-    return;
-  struct session *sp = lookup_session(&sender,ssrc);
-  bool const new_session = (sp == NULL);
-  if(sp == NULL && (sp = create_session(&sender,ssrc)) == NULL)
-    return;
-  decode_radio_status(&sp->frontend,&sp->chan,buffer+1,length-1);
-  sp->frontend.description[sizeof sp->frontend.description - 1] = '\0';
-  sp->last_status = gps_time_ns();
-  int const type = sp->chan.output.rtp.type & 0x7f;
-  sp->pt_table[type].encoding = sp->chan.output.encoding;
-  sp->pt_table[type].samprate = sp->chan.output.samprate;
-  sp->pt_table[type].channels = sp->chan.output.channels;
-  if(new_session && Verbose)
-    session_event(sp,0,"new channel: %s, %'d Hz, %d channels, %s, %s demod, filter %+.0f to %+.0f Hz, agc %s, from %s",
-                  sp->frontend.description,sp->chan.output.samprate,sp->chan.output.channels,
-                  encoding_string(sp->chan.output.encoding),demod_name_from_type(sp->chan.demod_type),
-                  sp->chan.filter.min_IF,sp->chan.filter.max_IF,sp->chan.linear.agc ? "on" : "off",
-                  formatsock(&sender,false));
-  if(Follow)
-    observe_radio(sp);
-  if(!sp->warned && (sp->chan.output.channels != 2 || sample_size(sp->chan.output.encoding) == 0)){
-    session_event(sp,0,"can't decode: need 2 channels (I/Q) of s16le, s16be, f32le or f32be; stream is %d channels %s",
-                  sp->chan.output.channels,encoding_string(sp->chan.output.encoding));
-    sp->warned = true;
-  }
-}
-
-static void process_data(int fd){
-  uint8_t buffer[PKTSIZE];
-  struct sockaddr_storage sender;
-  socklen_t socksize = sizeof(sender);
-  ssize_t size = recvfrom(fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
-  if(size < 0){
-    if(errno != EINTR)
-      perror("recvfrom");
-    return;
-  }
-  if(size < RTP_MIN_SIZE)
-    return;
-  struct rtp_header rtp;
-  uint8_t const * const dp = ntoh_rtp(&rtp,buffer);
-  size -= dp - buffer;
-  if(size <= 0)
-    return;
-  if(rtp.pad){
-    size -= dp[size-1];
-    rtp.pad = 0;
-  }
-  if(size <= 0)
-    return;
-  if(Ssrc != 0 && rtp.ssrc != Ssrc)
-    return;
-  struct session * const sp = lookup_session(&sender,rtp.ssrc);
-  if(sp == NULL)
-    return;
-  sp->last_data = gps_time_ns();
-  atomic_fetch_add(&sp->packets,1);
-  struct pt_table const * const pt = &sp->pt_table[rtp.type & 0x7f];
-  int const sampsize = sample_size(pt->encoding);
-  if(pt->channels != 2 || pt->samprate <= 0 || sampsize == 0){
-    atomic_fetch_add(&sp->unusable,1);
-    return;
-  }
-  int const frames = (int)(size / (2 * sampsize));
-  if(frames <= 0)
-    return;
-  if(!sp->running && start_decoder(sp) != 0)
-    return;
-  if(pt->samprate != sp->samprate){
-    if(sp->samprate != 0){
-      send_queue(sp,true);
-      if(Verbose)
-        session_event(sp,0,"sample rate changed from %'d to %'d Hz",sp->samprate,pt->samprate);
-    }
-    sp->samprate = pt->samprate;
-    sp->rtp.init = false;
-  }
-  receive_packet(sp,&rtp,dp,frames,pt->encoding);
-}
-
-static void receive_packet(struct session *sp,struct rtp_header const *rtp,uint8_t const *data,int frames,enum encoding encoding){
-  if(sp->rtp.odd_seq_set){
-    if(rtp->seq == sp->rtp.odd_seq){
-      send_queue(sp,true);
-      sp->rtp.init = false;
-      atomic_fetch_add(&sp->resyncs,1);
-    } else
-      sp->rtp.odd_seq_set = false;
-  }
-  if(!sp->rtp.init){
-    sp->rtp.seq = rtp->seq;
-    sp->rtp.timestamp = rtp->timestamp;
-    sp->rtp.init = true;
-    sp->rtp.odd_seq_set = false;
-  }
-  int16_t const seqdiff = rtp->seq - sp->rtp.seq;
-  if(seqdiff < 0){
-    atomic_fetch_add(&sp->dupes,1);
-    sp->rtp.odd_seq = rtp->seq + 1;
-    sp->rtp.odd_seq_set = true;
-    return;
-  } else if(seqdiff >= RESEQ){
-    send_queue(sp,true);
-    int16_t const lost = rtp->seq - sp->rtp.seq;
-    if(lost >= RESEQ){
-      atomic_fetch_add(&sp->drops,lost);
-      sp->rtp.seq = rtp->seq;
-    }
-  }
-  sp->rtp.odd_seq_set = false;
-  struct block ** const qp = &sp->reseq[rtp->seq % RESEQ];
-  if(*qp != NULL){
-    atomic_fetch_add(&sp->dupes,1);
-    return;
-  }
-  struct block * const bp = new_block(sp,frames,rtp->timestamp);
-  if(bp == NULL)
-    return;
-  convert_iq(bp->samples,data,frames,encoding);
-  bp->marker = rtp->marker;
-  *qp = bp;
-  sp->pending++;
-  send_queue(sp,false);
-}
-
-static void send_queue(struct session *sp,bool flush){
-  for(int i=0; i < RESEQ; i++,sp->rtp.seq++){
-    struct block ** const qp = &sp->reseq[sp->rtp.seq % RESEQ];
-    struct block * const bp = *qp;
-    if(bp == NULL){
-      if(!flush || sp->pending == 0)
-        break;
-      atomic_fetch_add(&sp->drops,1);
-      continue;
-    }
-    *qp = NULL;
-    sp->pending--;
-    int32_t const jump = (int32_t)(bp->timestamp - sp->rtp.timestamp);
-    if(jump > 0 && !bp->marker){
-      if(jump <= Max_fill * sp->samprate){
-        struct block * const zp = new_block(sp,jump,sp->rtp.timestamp);
-        if(zp != NULL){
-          memset(zp->samples,0,jump * sizeof(zp->samples[0]));
-          enqueue_block(sp,zp);
-          atomic_fetch_add(&sp->filled,jump);
-        }
-      } else {
-        atomic_fetch_add(&sp->resyncs,1);
-        if(Verbose)
-          session_event(sp,bp->time,"timestamp jump %'d samples (%.1f sec), resynchronizing",jump,(double)jump / sp->samprate);
-      }
-    } else if(jump < 0)
-      atomic_fetch_add(&sp->resyncs,1);
-    sp->rtp.timestamp = bp->timestamp + bp->count;
-    enqueue_block(sp,bp);
-  }
-}
-
-static struct block *new_block(struct session const *sp,int count,uint32_t timestamp){
-  struct block * const bp = malloc(sizeof(*bp) + count * sizeof(bp->samples[0]));
-  if(bp == NULL)
-    return NULL;
-  bp->next = NULL;
-  bp->timestamp = timestamp;
-  bp->marker = false;
-  bp->samprate = sp->samprate;
-  bp->frequency = sp->chan.tune.freq;
-  bp->bb_power = sp->chan.sig.bb_power;
-  bp->n0 = sp->chan.sig.n0;
-  bp->low = sp->chan.filter.min_IF;
-  bp->high = sp->chan.filter.max_IF;
-  bp->time = session_time(sp,timestamp);
-  bp->count = count;
-  return bp;
-}
-
-static void enqueue_block(struct session *sp,struct block *bp){
-  bp->next = NULL;
-  pthread_mutex_lock(&sp->qmutex);
-  if(sp->qsamples + bp->count > Max_queue * sp->samprate){
-    pthread_mutex_unlock(&sp->qmutex);
-    atomic_fetch_add(&sp->overruns,1);
-    FREE(bp);
-    return;
-  }
-  if(sp->qtail != NULL)
-    sp->qtail->next = bp;
-  else
-    sp->queue = bp;
-  sp->qtail = bp;
-  sp->qsamples += bp->count;
-  pthread_cond_signal(&sp->qcond);
-  pthread_mutex_unlock(&sp->qmutex);
-}
-
-static int64_t session_time(struct session const *sp,uint32_t timestamp){
-  if(sp->chan.clocktime == 0 || sp->samprate <= 0)
-    return 0;
-  return sp->chan.clocktime + (int64_t)BILLION * (int32_t)(timestamp - sp->chan.output.time_snap) / sp->samprate;
-}
+// What dmrd adds to the input loop (iqinput.c), all on the input thread
 
 static bool was_asked(uint32_t ssrc);
+
+// Before each look through the sessions
+static void look_around(int64_t now){
+  static int64_t next_summary;
+  if(Verbose && Update > 0 && Nsites > 0 && now >= next_summary){
+    if(next_summary != 0)
+      site_summaries();
+    next_summary = now + (int64_t)Update * BILLION;
+  }
+  if(Follow && Nsites > 0)
+    hunt(now);
+}
+
+// radiod sends a channel's I/Q without a break while it exists: a followed one whose data has
+// stopped is gone, and closing it now means that if it is asked for again, the new channel
+// (its own RTP timestamps, under the same SSRC) starts a session of its own, timed by its status
+static char const *followed_gone(struct session const *sp,int64_t now){
+  return sp->running && now - sp->last_data >= BILLION && was_asked(sp->ssrc) ? "followed channel released" : NULL;
+}
+
+static void decoder_started(struct session *sp){
+  pthread_mutex_lock(&Ctl_mutex);
+  if(Nlive < MAX_LIVE)
+    Live[Nlive++] = sp->ssrc;
+  pthread_mutex_unlock(&Ctl_mutex);
+}
+
+static void decoder_stopped(struct session *sp){
+  pthread_mutex_lock(&Ctl_mutex);
+  for(int i=0; i < Nlive; i++){
+    if(Live[i] == sp->ssrc){
+      Live[i] = Live[--Nlive];
+      break;
+    }
+  }
+  pthread_mutex_unlock(&Ctl_mutex);
+}
 
 // Each configured site's summary (the -v status lines; at shutdown, always)
 static void site_summaries(void){
@@ -852,134 +511,6 @@ static void site_summaries(void){
     fprintf(stdout,"%s %s\n",ts,summary); // the summary names the site
     pthread_mutex_unlock(&Output_mutex);
   }
-}
-
-static void scan_sessions(int64_t now){
-  static int64_t next_summary;
-  if(Verbose && Update > 0 && Nsites > 0 && now >= next_summary){
-    if(next_summary != 0)
-      site_summaries();
-    next_summary = now + (int64_t)Update * BILLION;
-  }
-  if(Follow && Nsites > 0)
-    hunt(now);
-  struct session *next = NULL;
-  for(struct session *sp = Sessions; sp != NULL; sp = next){
-    next = sp->next;
-    int64_t const last = sp->running ? sp->last_data : sp->last_status;
-    if(now - last >= Timeout * BILLION)
-      close_session(sp,"idle timeout");
-    else if(Follow && sp->running && now - sp->last_data >= BILLION && was_asked(sp->ssrc))
-      // radiod sends a channel's I/Q without a break while it exists: a followed one whose data has
-      // stopped is gone, and closing it now means that if it is asked for again, the new channel
-      // (its own RTP timestamps, under the same SSRC) starts a session of its own, timed by its status
-      close_session(sp,"followed channel released");
-  }
-}
-
-static bool same_socket(struct sockaddr_storage const *a,struct sockaddr_storage const *b){
-  return address_match(a,b) == 1 && getportnumber(a) == getportnumber(b);
-}
-
-static struct session *lookup_session(struct sockaddr_storage const *sender,uint32_t ssrc){
-  struct session *sp;
-  for(sp = Sessions; sp != NULL; sp = sp->next){
-    if(sp->ssrc == ssrc && same_socket(&sp->sender,sender))
-      break;
-  }
-  if(sp != NULL && sp->prev != NULL){
-    sp->prev->next = sp->next;
-    if(sp->next != NULL)
-      sp->next->prev = sp->prev;
-    sp->next = Sessions;
-    sp->prev = NULL;
-    Sessions->prev = sp;
-    Sessions = sp;
-  }
-  return sp;
-}
-
-static struct session *create_session(struct sockaddr_storage const *sender,uint32_t ssrc){
-  struct session * const sp = calloc(1,sizeof(*sp));
-  if(sp == NULL)
-    return NULL;
-  static uint32_t next_receiver; // the input thread's
-  sp->ssrc = ssrc;
-  sp->receiver = ++next_receiver;
-  memcpy(&sp->sender,sender,sizeof(sp->sender));
-  memcpy(sp->pt_table,PT_table,sizeof(sp->pt_table));
-  sp->last_status = sp->last_data = gps_time_ns();
-  pthread_mutex_init(&sp->qmutex,NULL);
-  pthread_cond_init(&sp->qcond,NULL);
-  atomic_init(&sp->terminate,false);
-  sp->prev = NULL;
-  sp->next = Sessions;
-  if(sp->next != NULL)
-    sp->next->prev = sp;
-  Sessions = sp;
-  return sp;
-}
-
-static int start_decoder(struct session *sp){
-  if(pthread_create(&sp->thread,NULL,decode_task,sp) != 0){
-    perror("pthread_create");
-    return -1;
-  }
-  sp->running = true;
-  pthread_mutex_lock(&Ctl_mutex);
-  if(Nlive < MAX_LIVE)
-    Live[Nlive++] = sp->ssrc;
-  pthread_mutex_unlock(&Ctl_mutex);
-  return 0;
-}
-
-static void close_session(struct session *sp,char const *reason){
-  if(sp == NULL)
-    return;
-  if(sp->running){
-    send_queue(sp,true);
-    atomic_store(&sp->terminate,true);
-    pthread_mutex_lock(&sp->qmutex);
-    pthread_cond_broadcast(&sp->qcond);
-    pthread_mutex_unlock(&sp->qmutex);
-    pthread_join(sp->thread,NULL);
-    sp->running = false;
-    pthread_mutex_lock(&Ctl_mutex);
-    for(int i=0; i < Nlive; i++){
-      if(Live[i] == sp->ssrc){
-        Live[i] = Live[--Nlive];
-        break;
-      }
-    }
-    pthread_mutex_unlock(&Ctl_mutex);
-  }
-  if(Verbose)
-    session_event(sp,0,"closed (%s): packets %'llu drops %'llu dupes %'llu filled %'llu resyncs %'llu overruns %'llu unusable %'llu",
-                  reason,
-                  (unsigned long long)sp->packets,(unsigned long long)sp->drops,(unsigned long long)sp->dupes,
-                  (unsigned long long)sp->filled,(unsigned long long)sp->resyncs,(unsigned long long)sp->overruns,
-                  (unsigned long long)sp->unusable);
-  if(sp->prev != NULL)
-    sp->prev->next = sp->next;
-  else
-    Sessions = sp->next;
-  if(sp->next != NULL)
-    sp->next->prev = sp->prev;
-  for(int i=0; i < RESEQ; i++)
-    FREE(sp->reseq[i]);
-  struct block *next = NULL;
-  for(struct block *bp = sp->queue; bp != NULL; bp = next){
-    next = bp->next;
-    FREE(bp);
-  }
-  pthread_mutex_destroy(&sp->qmutex);
-  pthread_cond_destroy(&sp->qcond);
-  FREE(sp);
-}
-
-static void cleanup(void){
-  while(Sessions != NULL)
-    close_session(Sessions,"shutdown");
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,24 +550,8 @@ static void *decode_task(void *arg){
   config.auto_stations = Stations_auto;
   config.learn_crc_masks = Learn_crc_masks;
   config.channel_id = dec.channel_id;
-  while(true){
-    pthread_mutex_lock(&sp->qmutex);
-    while(sp->queue == NULL && !atomic_load(&sp->terminate)){
-      struct timespec deadline;
-      calculate_deadline(&deadline,BILLION);
-      pthread_cond_timedwait(&sp->qcond,&sp->qmutex,&deadline);
-    }
-    struct block *bp = sp->queue;
-    if(bp != NULL){
-      sp->queue = bp->next;
-      if(sp->queue == NULL)
-        sp->qtail = NULL;
-      sp->qsamples -= bp->count;
-    }
-    pthread_mutex_unlock(&sp->qmutex);
-    if(bp == NULL)
-      break;
-
+  struct block *bp;
+  while((bp = iq_next_block(sp)) != NULL){ // NULL: told to terminate, and nothing left
     dec.block_time = bp->time; // the control plane's clocks read it from here on
     if(dec.chan != NULL && (uint64_t)llrint(bp->frequency) != config.frequency_hz){
       // Retuned: what was decided for the old frequency (its site, its LCN, its colour code, a site
@@ -1515,7 +1030,7 @@ static void observe_radio(struct session *sp){
   if(r != NULL){
     chanctl_observe(r->ctl,&sp->frontend,&sp->chan);
     if(!r->have_format && !chanctl_ours(r->ctl,sp->ssrc) && sp->chan.output.channels == 2
-       && sample_size(sp->chan.output.encoding) != 0)
+       && iq_sample_size(sp->chan.output.encoding) != 0)
       r->have_format = chanctl_format(&r->format,&sp->frontend,&sp->chan) == 0;
   }
   pthread_mutex_unlock(&Ctl_mutex);
@@ -1932,8 +1447,9 @@ static void status_line(struct decoder const *dp){
     dmr_site_summary(summary,sizeof summary,dp->site);
     decoder_event(dp,0,"%s",summary);
   }
-  if(st.nonfinite != 0)
-    decoder_event(dp,0,"input samples not finite (NaN or infinite), taken as 0: %'llu",(unsigned long long)st.nonfinite);
+  uint64_t const nonfinite = atomic_load(&dp->sp->nonfinite);
+  if(nonfinite != 0)
+    decoder_event(dp,0,"input values not finite (NaN or infinite), taken as 0: %'llu",(unsigned long long)nonfinite);
   if(st.learned[0] + st.learned[1] + st.learned[2] != 0)
     decoder_event(dp,0,"accepted with a learned CRC mask: csbk %'llu lc %'llu emblc %'llu",(unsigned long long)st.learned[0],
                   (unsigned long long)st.learned[1],(unsigned long long)st.learned[2]);
@@ -1943,90 +1459,7 @@ static void status_line(struct decoder const *dp){
 }
 
 // ---------------------------------------------------------------------------
-// Helpers, as p25d's
-
-static int sample_size(enum encoding encoding){
-  switch(encoding){
-  case S16LE:
-  case S16BE:
-    return sizeof(int16_t);
-  case F32LE:
-  case F32BE:
-    return sizeof(float);
-#ifdef HAS_FLOAT16
-  case F16LE:
-  case F16BE:
-    return sizeof(float16_t);
-#endif
-  default:
-    return 0;
-  }
-}
-
-static int convert_iq(float complex *out,uint8_t const *in,int frames,enum encoding encoding){
-  float * const fp = (float *)out;
-  size_t const count = 2 * (size_t)frames;
-  switch(encoding){
-  case S16BE:
-    import_s16_be(fp,in,count);
-    break;
-  case S16LE:
-    import_s16_le(fp,in,count);
-    break;
-  case F32LE:
-    import_f32_le(fp,in,count);
-    break;
-  case F32BE:
-    import_f32_be(fp,in,count);
-    break;
-#ifdef HAS_FLOAT16
-  case F16LE:
-    import_f16_le(fp,in,count);
-    break;
-  case F16BE:
-    import_f16_be(fp,in,count);
-    break;
-#endif
-  default:
-    return -1;
-  }
-  return frames;
-}
-
-static int calculate_deadline(struct timespec *deadline,int64_t timeout){
-  assert(deadline != NULL);
-  if(deadline == NULL)
-    return -1;
-  clock_gettime(CLOCK_REALTIME,deadline);
-  if(timeout > 0){
-    deadline->tv_nsec += timeout % BILLION;
-    deadline->tv_sec += timeout / BILLION;
-    if(deadline->tv_nsec >= BILLION){
-      deadline->tv_nsec -= BILLION;
-      deadline->tv_sec++;
-    }
-  }
-  return 0;
-}
-
-// Logging, as p25d's: one line per event on standard output
-//   Mon 23 Nov 2026 21:02:03.123456 UTC ssrc 453425 453.425000 MHz <event text>
-static void log_event(uint32_t ssrc,double frequency,int64_t when,char const *fmt,va_list ap){
-  char timestring[100];
-  format_gpstime(timestring,sizeof(timestring),when != 0 ? when : gps_time_ns());
-  pthread_mutex_lock(&Output_mutex);
-  fprintf(stdout,"%s ssrc %u %.6lf MHz ",timestring,ssrc,frequency * 1e-6);
-  vfprintf(stdout,fmt,ap);
-  fputc('\n',stdout);
-  pthread_mutex_unlock(&Output_mutex);
-}
-
-static void session_event(struct session const *sp,int64_t when,char const *fmt,...){
-  va_list ap;
-  va_start(ap,fmt);
-  log_event(sp->ssrc,sp->chan.tune.freq,when,fmt,ap);
-  va_end(ap);
-}
+// Logging
 
 static void decoder_event(struct decoder const *dp,int64_t when,char const *fmt,...){
   va_list ap;
