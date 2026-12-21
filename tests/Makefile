@@ -27,7 +27,7 @@ ARGS_p25-framertest := 20000000 100000
 # following policy (dmrd.c included)
 DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_crc follows csbk_pf \
 	options_init pktencode residual_age readacross readacross_call ta_fid skew seqtable seqthreads \
-	policy timeslots probe_purpose ownstream csbkfix attach learn
+	policy timeslots probe_purpose ownstream csbkfix attach learn unit
 
 # nxdn/: the tracker, talker aliases, and the receiver on signals from a generator written from
 # the NXDN specification (nxdngen.c)
@@ -52,6 +52,13 @@ $(BIN)/p25-%: p25/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 
 $(BIN)/dmr-%: dmr/%.c $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
+
+# the packet data unit tests: unit_data.c and its burst builders
+$(BIN)/dmr-unit: dmr/unit/unit_data.c $(BIN)/builder.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/builder.o: dmr/unit/builder.c dmr/unit/builder.h | $(BIN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
