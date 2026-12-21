@@ -46,7 +46,7 @@
 // as unusable. Each block carries the sample rate
 // and channel frequency it arrived with. The status also gives the stream's clock reference (GPS
 // time against an RTP timestamp), from which each block is stamped with the time of the signal, not
-// of its decoding (session_time(); 0 until the reference has arrived).
+// of its decoding (session_time(); 0 until a reference that fits has arrived).
 //
 // The queue. Packets are put back in sequence order in a window of IQ_RESEQ packets and passed on
 // as soon as nothing is missing before them; a missing one is waited for until a packet IQ_RESEQ
@@ -75,6 +75,7 @@ volatile sig_atomic_t Signal;
 
 // Tuning constants
 static double const Max_fill = 1.0;   // Fill gaps up to this many seconds with zeroes; resynchronize on longer ones
+static int64_t const Max_clock_error = 2 * BILLION; // A status's clock reference further off than this isn't used
 static double const Max_queue = 5.0;  // Seconds of samples queued to a decoder before blocks are dropped
 
 static int Data_fd[IQ_MAX_MCAST];
@@ -452,11 +453,20 @@ static void enqueue_block(struct session *sp,struct block *bp){
 }
 
 // Sender's clock time of an RTP timestamp, in ns since the GPS epoch, from the status stream's
-// GPS_TIME/RTP_TIMESNAP pair (as pcmrecord computes file start times). 0 if not yet known
+// GPS_TIME/RTP_TIMESNAP pair (as pcmrecord computes file start times). 0 if not known.
+// The pair is believed only if the timestamp has moved on from it by about as long as it is since that
+// status came. The first status of a channel radiod has just made on request may not fit its data: radiod
+// starts the channel at its template's sample rate, with a timestamp made from its own uptime at that
+// rate, then starts it again at the rate asked for with a timestamp made at that one, but the status
+// answering the request still has the first. Going by it would put the channel ahead by a fraction of
+// radiod's uptime (seconds, or hours) until the next status, and time out every call on it
 static int64_t session_time(struct session const *sp,uint32_t timestamp){
   if(sp->chan.clocktime == 0 || sp->samprate <= 0)
     return 0;
-  return sp->chan.clocktime + (int64_t)BILLION * (int32_t)(timestamp - sp->chan.output.time_snap) / sp->samprate;
+  int64_t const since = (int64_t)BILLION * (int32_t)(timestamp - sp->chan.output.time_snap) / sp->samprate;
+  if(llabs(since - (gps_time_ns() - sp->last_status)) > Max_clock_error)
+    return 0;
+  return sp->chan.clocktime + since;
 }
 
 // Walk through session list, close idle ones
