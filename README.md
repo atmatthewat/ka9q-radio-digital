@@ -1,0 +1,126 @@
+ka9q-radio-digital
+==================
+
+Digital voice decoders for [ka9q-radio](https://github.com/ka9q/ka9q-radio). Each one reads the I/Q
+channels that ka9q-radio's *radiod* sends, logs what it decodes as text, follows trunked calls by asking
+*radiod* for their voice channels, and sends the speech of clear calls as ka9q-radio RTP audio streams,
+which *monitor* plays and *pcmrecord* records. There is one daemon per mode:
+
+- **p25d**: APCO P25, Phase 1 (C4FM and simulcast) and Phase 2 (TDMA), conventional and trunked
+- **dmrd**: DMR (ETSI TS 102 361), conventional, Capacity Plus, Tier III, Connect Plus, Capacity Max and
+  Hytera, with voting between repeaters that carry the same call
+- **nxdnd**: NXDN (TS 1-A), 4800 and 9600 bps, conventional and Type-C trunked
+
+Encrypted voice is never decoded; encrypted calls are logged. Recording and uploading are left to other
+tools (*pcmrecord*, for one). More digital modes may follow.
+
+The daemons install alongside ka9q-radio and use its conventions: the `radio` user, `/etc/radio`,
+systemd template units named after the input group, and ka9q-radio's own status and RTP formats.
+
+## What it needs
+
+- **ka9q-radio**, built or installed: the headers and the libraries `libstatus.a`, `libdsp.a` and
+  `libradio.a`, and its build dependencies (iniparser, opus and fftw headers, because `radio.h` includes
+  them; libbsd on Linux).
+- **mbelib** (https://github.com/szechyjs/mbelib), optional: the IMBE and AMBE+2 vocoders. When its header
+  `mbelib.h` is found at build time the daemons speak; without it they still decode and log everything,
+  and *p25d* can still send the vocoder frames themselves (`-F`) for a vocoder of your own.
+- GNU make and a C compiler (gcc or clang); Linux or macOS.
+
+## Building
+
+Next to a ka9q-radio source checkout (the default looks for `../ka9q-radio`):
+
+    git clone https://github.com/ka9q/ka9q-radio.git
+    git clone https://github.com/atmatthewat/ka9q-radio-digital.git
+    cd ka9q-radio-digital
+    make                        # or: make KA9Q_RADIO=/path/to/ka9q-radio
+    make test
+
+ka9q-radio's libraries are made in its tree, by its own makefile, if they are not there yet.
+
+Against an installed ka9q-radio that provides `ka9q-radio.pc` (its development files), nothing has to be
+said: when `pkg-config ka9q-radio` works and `KA9Q_RADIO` is not given, the headers, libraries and install
+directories come from there.
+
+    make
+    make test
+
+For mbelib in a place the compiler doesn't search, add for example
+`CPPFLAGS=-I/opt/mbelib/include LDFLAGS=-L/opt/mbelib/lib`. `make BUILD=debug` builds for debugging,
+`make SANITIZE=1` with ASan and UBSan, and `make NATIVE=0` without `-march=native`, as in ka9q-radio.
+
+`make test` runs the self-tests: message decoders, trackers and encryption rules, FEC, the NXDN receiver on
+generated signals, and the daemons' following policy. They need no recording and no *radiod*. A few send
+multicast to an unused group; on Linux the loopback interface must allow multicast, as it must for
+ka9q-radio itself (`sudo ip link set dev lo multicast on`).
+
+## Installing
+
+    sudo make install
+    sudo make uninstall         # to remove it again
+
+This installs `p25d`, `dmrd` and `nxdnd` in `/usr/local/sbin`, their man pages in section 8, the systemd
+units `p25d@.service`, `dmrd@.service` and `nxdnd@.service` in `/etc/systemd/system`, and the example
+*radiod* sections and sites files under `/usr/local/share/ka9q-radio/examples` (where ka9q-radio puts its
+own). With ka9q-radio's `pkg-config` file the directories are the ones ka9q-radio was installed with.
+`DESTDIR` works for staged installs.
+
+## Quick start
+
+Each decoder wants complex baseband from *radiod* at 19.2 kHz (9.6 kHz for 4800 bps NXDN), with the AGC off
+and a fixed gain, on a multicast group of its own. For a trunked system configure only the control
+channel; the decoder asks *radiod* for the voice channels. Complete examples are in
+`config/examples/fragments/`.
+
+**P25.** A *radiod* section:
+
+    [P25]
+    data = p25-iq.local
+    mode = iq
+    samprate = 19200
+    low = -5k
+    high = +5k
+    encoding = f32le
+    agc = no
+    gain = 60
+    freq = "857m98125"
+
+Then decode it and send the speech of clear calls to `p25-pcm.local`:
+
+    p25d -R p25-pcm.local p25-iq.local
+
+or as a service, logging to `/var/log/p25d.log`:
+
+    sudo systemctl enable --now p25d@p25-iq.local
+
+**DMR.** The same section with `data = dmr-iq.local` and every repeater output you want decoded (see
+`config/examples/fragments/dmr.conf`; for a multi-site system also write a sites file like
+`config/examples/dmrd-sites.conf` and give it with `-f`):
+
+    dmrd -R dmr-pcm.local dmr-iq.local
+    sudo systemctl enable --now dmrd@dmr-iq.local
+
+**NXDN.** `samprate = 19200` with `low = -6250`, `high = +6250` for 9600 bps, or `samprate = 9600` with
+`low = -4500`, `high = +4500` for 4800 bps (see `config/examples/fragments/nxdn.conf`):
+
+    nxdnd -R nxdn-pcm.local nxdn-iq.local
+    sudo systemctl enable --now nxdnd@nxdn-iq.local
+
+Play the speech with ka9q-radio's `monitor p25-pcm.local`, or record it with `pcmrecord`.
+
+## Documentation
+
+- [docs/p25d.md](docs/p25d.md): *radiod* configuration, call following, Phase 2 control channels, the
+  encryption rule, the vocoder frame stream's format, the log, and what has been tested
+- [docs/dmrd.md](docs/dmrd.md): the same for DMR, with sites files, voting and the packet data stream
+- [docs/nxdnd.md](docs/nxdnd.md): the same for NXDN
+- the man pages `p25d(8)`, `dmrd(8)` and `nxdnd(8)` (in `docs/`)
+
+## Licence and credits
+
+GPL-3.0-or-later, as ka9q-radio; see [COPYING](COPYING).
+
+Written by Matthew Kaufman, KA6SQG. The decoders began inside ka9q-radio and moved here so that it can stay
+small. Parts follow sdrtrunk (Dennis Sheirer) and OP25 (Max H. Parke KA1RBI, Graham J. Norbury and others),
+both GPL-3, with a credit beside each borrowed detail in the source; the docs list them.

@@ -1,0 +1,59 @@
+# Build against ka9q-radio's main branch on Linux and macOS and run the self-tests, so a change there
+# that breaks the decoders shows the same day
+name: build
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out ka9q-radio-digital
+        uses: actions/checkout@v4
+        with:
+          path: ka9q-radio-digital
+
+      - name: Check out ka9q-radio main beside it
+        uses: actions/checkout@v4
+        with:
+          repository: ka9q/ka9q-radio
+          ref: main
+          path: ka9q-radio
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libbsd-dev libiniparser-dev libopus-dev \
+            libfftw3-dev libusb-1.0-0-dev libncurses-dev libogg-dev libsamplerate0-dev
+          # radiod and these tests send multicast on the loopback interface
+          sudo ip link set dev lo multicast on
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install iniparser opus fftw libusb ncurses gettext libsamplerate
+
+      - name: Build ka9q-radio's libraries
+        run: make -C ka9q-radio/src -j4 config_paths.h libstatus.a libdsp.a libradio.a avahi.o
+
+      - name: Build
+        run: make -C ka9q-radio-digital -j4 NATIVE=0
+
+      - name: Test
+        run: make -C ka9q-radio-digital -j4 NATIVE=0 test
+
+      - name: Install and uninstall
+        run: |
+          make -C ka9q-radio-digital NATIVE=0 install DESTDIR=$RUNNER_TEMP/stage
+          find $RUNNER_TEMP/stage -type f
+          make -C ka9q-radio-digital NATIVE=0 uninstall DESTDIR=$RUNNER_TEMP/stage
+          test -z "$(find $RUNNER_TEMP/stage -mindepth 1)"

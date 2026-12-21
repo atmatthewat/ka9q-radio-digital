@@ -1,0 +1,9 @@
+# build output
+*.o
+*.d
+*.a
+src/p25d
+src/dmrd
+src/nxdnd
+service/*.service
+tests/bin/
