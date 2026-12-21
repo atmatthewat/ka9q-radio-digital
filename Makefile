@@ -2,7 +2,7 @@
 # Top-level makefile for ka9q-radio-digital: digital mode decoders for ka9q-radio
 # Copyright 2026, Matthew Kaufman, KA6SQG
 #
-#   make                      build p25d and dmrd (ka9q-radio found as ka9q.mk says)
+#   make                      build p25d, dmrd and nxdnd (ka9q-radio found as ka9q.mk says)
 #   make KA9Q_RADIO=dir       against the ka9q-radio source checkout in dir (default ../ka9q-radio
 #                             when pkg-config doesn't know ka9q-radio)
 #   make test                 the self-tests (no recordings, no radiod)
@@ -15,10 +15,10 @@
 TOP := $(abspath .)
 include $(TOP)/ka9q.mk
 
-PAGES8 = docs/p25d.8 docs/dmrd.8
-SERVICES = p25d@.service dmrd@.service
-EXAMPLES = dmrd-sites.conf
-FRAGMENTS = p25.conf dmr.conf
+PAGES8 = docs/p25d.8 docs/dmrd.8 docs/nxdnd.8
+SERVICES = p25d@.service dmrd@.service nxdnd@.service
+EXAMPLES = dmrd-sites.conf nxdnd-sites.conf
+FRAGMENTS = p25.conf dmr.conf nxdn.conf
 
 # Every directory install makes, deepest first, for uninstall to remove again when it is left empty
 INSTALL_DIRS = $(pkgdatadir)/examples/fragments $(pkgdatadir)/examples $(pkgdatadir) \
