@@ -20,8 +20,8 @@
 //
 // The vocoder. DMR's vocoder is the AMBE+2 half rate (3600 x 2450) vocoder of P25 Phase 2, with
 // the same frame FEC: p25p2_ambe_decode() turns the 72 bits as sent into the 49 information bits and
-// the two error counts, and p25_vocoder_decode() (p25audio.c, mbelib) makes 160 samples at 8 kHz,
-// repeating or muting as its rules say. The speech goes out through p25_audio_pcm(), which numbers,
+// the two error counts, and p25_vocoder_decode() (p25audio.c, with the back end of vocoder.h) makes
+// 160 samples at 8 kHz, repeating or muting as its rules say. The speech goes out through p25_audio_pcm(), which numbers,
 // stamps and paces the packets and sends the status radiod sends with its own streams, so monitor
 // and pcmrecord take the stream as they take radiod's.
 //

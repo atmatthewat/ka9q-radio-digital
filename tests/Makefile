@@ -9,7 +9,7 @@ include $(TOP)/ka9q.mk
 
 SRC := $(TOP)/src
 # ours ahead of ka9q-radio's: a checkout of it may still hold older copies of these files
-override CPPFLAGS := -iquote $(SRC) $(CPPFLAGS) $(MBELIB_CPPFLAGS)
+override CPPFLAGS := -iquote $(SRC) $(CPPFLAGS)
 BIN := bin
 TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 

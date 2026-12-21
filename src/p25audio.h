@@ -29,16 +29,17 @@ enum p25_codec {
   P25_CODEC_AMBE2,         // Phase 2 half rate: 49 information bits per frame (TIA-102.BABA-1)
 };
 
-// Vocoder. IMBE: the frame repeat and muting rules of TIA-102.BABA are applied here, from the
-// error counts the channel decoder supplies, and synthesis is mbelib's. AMBE+2: mbelib's
-// mbe_processAmbe2450Dataf() with its own rules. Built in only with HAVE_MBELIB
+// Vocoder: the frame repeat and muting rules applied here (IMBE: TIA-102.BABA's, from the error
+// counts the channel decoder supplies; AMBE+2: mbelib's, as before), around the decoding and
+// synthesis of the back end chosen at build time (vocoder.h). With none (make VOCODER=none),
+// p25_vocoder_name() and p25_vocoder_create() are NULL
 struct p25_vocoder;
-char const *p25_vocoder_name(enum p25_codec codec); // e.g. "mbelib 1.3.0"; NULL when not built in
-struct p25_vocoder *p25_vocoder_create(enum p25_codec codec); // NULL when not built in
+char const *p25_vocoder_name(enum p25_codec codec); // e.g. "mbelib 1.3.0"; NULL when there is no vocoder
+struct p25_vocoder *p25_vocoder_create(enum p25_codec codec); // NULL when there is no vocoder
 void p25_vocoder_reset(struct p25_vocoder *v); // start of a transmission
 // One frame: its information bits, one per byte (IMBE: u0-u7, struct p25_imbe u[]; AMBE+2:
 // struct p25p2_ambe bits[]), and two error counts (IMBE: e0 in c0 and the total in c0-c6;
-// AMBE+2: mbelib's errs and errs2, struct p25p2_ambe data_errors[0] and their sum).
+// AMBE+2: bits corrected in u0, and in u0 and u1: struct p25p2_ambe data_errors[0] and their sum).
 // bits == NULL marks a lost frame. Writes 160 samples at 8 kHz
 enum p25_voice p25_vocoder_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int e0,int total);
 void p25_vocoder_destroy(struct p25_vocoder *v);

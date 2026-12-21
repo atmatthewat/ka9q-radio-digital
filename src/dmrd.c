@@ -417,7 +417,7 @@ int main(int argc,char *argv[]){
     exit(EX_USAGE);
   }
   if(p25_vocoder_name(P25_CODEC_AMBE2) == NULL)
-    fprintf(stderr,"%s: built without a vocoder (mbelib): no voice output\n",App_path);
+    fprintf(stderr,"%s: built without a vocoder: no voice output\n",App_path);
   Iq_input.decode = decode_task;
   Iq_input.scan_interval = BILLION / 4; // often enough for the hunt, and to see a followed channel go
   Iq_input.scan = look_around;

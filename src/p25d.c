@@ -593,7 +593,7 @@ int main(int argc,char *argv[]){
     Follow = false;
   }
   if(p25_vocoder_name(P25_CODEC_IMBE) == NULL)
-    fprintf(stderr,"%s: built without a vocoder (mbelib): no voice output%s\n",App_path,
+    fprintf(stderr,"%s: built without a vocoder: no voice output%s\n",App_path,
 	    Frames_output != NULL ? " (vocoder frames are sent)" : "");
   if(Frames_encrypted && Frames_output == NULL)
     fprintf(stderr,"%s: --frames-encrypted has no effect without --frames-out\n",App_path);

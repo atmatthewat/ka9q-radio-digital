@@ -448,7 +448,7 @@ int main(int argc,char *argv[]){
     Follow = false;
   }
   if(p25_vocoder_name(P25_CODEC_AMBE2) == NULL)
-    fprintf(stderr,"%s: built without a vocoder (mbelib): no voice output\n",App_path);
+    fprintf(stderr,"%s: built without a vocoder: no voice output\n",App_path);
   if(Sites_file != NULL)
     load_sites(Sites_file); // exits if it can't be read
 

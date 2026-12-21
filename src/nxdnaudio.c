@@ -22,7 +22,7 @@
 // them. Full rate (EFR): 88 information bits sent as 144, the frame of P25 Phase 1, so
 // p25_imbe_decode() and the full rate vocoder. 1-A 7.2's test patterns decode to its stated
 // information bits through both (checked when this was written). p25_vocoder_decode() (p25audio.c,
-// mbelib) makes 160 samples at 8 kHz from each, repeating or muting as its rules say, and
+// and the vocoder of vocoder.h) makes 160 samples at 8 kHz from each, repeating or muting as its rules say, and
 // p25_audio_pcm() numbers, stamps, paces and sends them with the status radiod sends with its own
 // streams, so monitor and pcmrecord take the stream as they take radiod's.
 //

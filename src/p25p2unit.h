@@ -73,14 +73,14 @@ int isch_decode_word(uint64_t word,int timeslot,int *info); // word bit 39 = fir
 struct p25p2_ambe {
   uint8_t raw[P25P2_AMBE_BITS];
   // u0 (12) u1 (12) u2 (11) u3 (14), each msb first: the 49 information bits in the order a
-  // vocoder takes them, e.g. mbelib's ambe_d[49] for mbe_processAmbe2450Dataf()
+  // vocoder takes them (vocoder.h), e.g. mbelib's ambe_d[49]
   uint8_t bits[P25P2_AMBE_INFO_BITS];
   uint16_t u[4];
   // Bits corrected in c0 (0-3, or 4: a fourth error seen by its parity bit; u0 is then the
   // Golay(23,12) correction regardless) and in c1 (0-3): epsilon 0 and 1 of TIA-102.BABA-1
   int errors[2];
-  // Of those, the ones in u0 and u1. mbelib counts only these: for mbe_processAmbe2450Dataf()
-  // its errs is data_errors[0] and its errs2 data_errors[0] + data_errors[1]
+  // Of those, the ones in u0 and u1. mbelib counts only these: its errs is data_errors[0] and
+  // its errs2 data_errors[0] + data_errors[1], the counts p25_vocoder_decode() takes
   int data_errors[2];
 };
 void p25p2_ambe_decode(struct p25p2_ambe *f,uint8_t const raw[P25P2_AMBE_BITS]);

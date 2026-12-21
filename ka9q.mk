@@ -106,7 +106,6 @@ IS_GCC_NOT_CLANG := $(shell \
 # mbelib (github.com/szechyjs/mbelib), optional: the IMBE and AMBE+2 vocoders for voice output
 HAS_MBELIB := $(shell printf '\043include <mbelib.h>\n' | $(CC) $(CPPFLAGS) $(INCLUDES) -E - >/dev/null 2>&1 && echo 1)
 ifeq ($(HAS_MBELIB),1)
-  MBELIB_CPPFLAGS = -DHAVE_MBELIB=1
   MBELIB_LIBS = -lmbe
 endif
 

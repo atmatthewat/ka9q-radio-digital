@@ -1,4 +1,4 @@
-// Voice output for the P25 decoder: IMBE and AMBE+2 vocoder (mbelib, optional), and per channel
+// Voice output for the P25 decoder: IMBE and AMBE+2 vocoder (vocoder.h, optional), and per channel
 // an RTP speech stream and an RTP vocoder frame stream, each with radiod-style status, so monitor
 // plays the speech and pcmrecord records it, and a user's own vocoder can take the frames
 // Copyright 2026, Matthew Kaufman, KA6SQG
@@ -14,9 +14,6 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#ifdef HAVE_MBELIB
-#include <mbelib.h>
-#endif
 
 #include "misc.h"
 #include "multicast.h"
@@ -28,6 +25,7 @@
 #include "p25p1msg.h"
 #include "p25p2mac.h"
 #include "p25audio.h"
+#include "vocoder.h"
 
 // Theory of operation
 //
@@ -102,11 +100,12 @@
 // previous cycle, or a PTT). After a fade the parameters are the last received, flagged fresh
 // only when they came just before the frames' superframe.
 //
-// The vocoder. IMBE frames are decoded with mbelib's parameter decoding and synthesis, but
-// with the frame repeat and mute rules of TIA-102.BABA applied here from the error counts of
-// the channel decoder (c0's, and the total over c0-c6), in place of mbelib's own. AMBE+2 frames
-// go through mbelib's own rules. A lost frame is repeated, and after Max_repeats repeats in a
-// row the output is muted.
+// The vocoder. The back end linked in (vocoder.h: mbelib, none, or another chosen at build time)
+// turns a frame's information bits into speech; the frame rules are applied here, whichever it
+// is. IMBE frames are repeated and muted by the rules of TIA-102.BABA, from the error counts of
+// the channel decoder (c0's, and the total over c0-c6). AMBE+2 frames by the rules mbelib's own
+// frame decoding has (repeat when more than three bits were corrected in u0 and u1). A lost frame
+// is repeated, and after Max_repeats repeats in a row the output is muted.
 //
 // Phase 2 voice framing. A timeslot's voice bursts go 4V 4V 4V 4V 2V from the start of the talk
 // spurt to its end, without regard to the SACCH (TIA-102.BBAC-A 6.1); where the 2V falls among
@@ -153,32 +152,34 @@
 // Phase 1 up to two lost voice units (360 ms); a third makes 540 ms and starts a new transmission
 static int64_t const Hang = BILLION / 2;
 static int const Status_interval = 25;    // Data packets between status packets: radiod's default 'update' (defaults.h)
-#ifdef HAVE_MBELIB
 static int const Max_repeats = 3;         // Consecutive frame repeats before muting, as mbelib and jmbe do
-static int const Uvquality = 3;           // mbelib unvoiced synthesis quality, as its own programs use
-static float const Mbe_gain = 7;          // mbelib's float output to 16-bit PCM, as its mbe_floattoshort()
-#endif
+static int const Ambe_repeat_errors = 3;  // AMBE+2: repeat a frame with more bits corrected in u0 and u1, as mbelib does
 
 // ---------------------------------------------------------------------------
-// Vocoder
+// Vocoder: the frame rules (vocoder.h says which are ours), around the back end's decoding and
+// synthesis
+
+// (as int: gcc warns of a comparison between two enums)
+_Static_assert((int)P25_AUDIO_FRAME == (int)VOCODER_FRAME && (int)P25_AUDIO_SAMPRATE == (int)VOCODER_SAMPRATE,"vocoder frame");
+_Static_assert((int)P25_IMBE_INFO_BITS == (int)VOCODER_IMBE_BITS && (int)P25P2_AMBE_INFO_BITS == (int)VOCODER_AMBE2_BITS,
+	       "vocoder bits");
 
 struct p25_vocoder {
   enum p25_codec codec;
+  struct vocoder *back;    // the back end's
   float error_rate;        // IMBE: epsilon R of TIA-102.BABA
-  int repeats;             // IMBE: consecutive frames repeated
-#ifdef HAVE_MBELIB
-  mbe_parms cur,prev,enhanced;
-  char last[P25P2_AMBE_INFO_BITS]; // AMBE+2: the last frame, repeated for a lost one
-#endif
+  int repeats;             // consecutive frames repeated
+  uint8_t last[P25P2_AMBE_INFO_BITS]; // AMBE+2: the last frame, given again for a lost one
 };
 
+static enum vocoder_codec back_codec(enum p25_codec codec){
+  return codec == P25_CODEC_IMBE ? VOCODER_IMBE : VOCODER_AMBE2;
+}
+
 char const *p25_vocoder_name(enum p25_codec codec){
-#ifdef HAVE_MBELIB
-  if(codec == P25_CODEC_IMBE || codec == P25_CODEC_AMBE2)
-    return "mbelib " MBELIB_VERSION;
-#endif
-  (void)codec;
-  return NULL;
+  if(codec != P25_CODEC_IMBE && codec != P25_CODEC_AMBE2)
+    return NULL;
+  return vocoder_name(back_codec(codec));
 }
 
 struct p25_vocoder *p25_vocoder_create(enum p25_codec codec){
@@ -188,6 +189,11 @@ struct p25_vocoder *p25_vocoder_create(enum p25_codec codec){
   if(v == NULL)
     return NULL;
   v->codec = codec;
+  v->back = vocoder_create(back_codec(codec));
+  if(v->back == NULL){
+    FREE(v);
+    return NULL;
+  }
   p25_vocoder_reset(v);
   return v;
 }
@@ -197,46 +203,56 @@ void p25_vocoder_reset(struct p25_vocoder *v){
     return;
   v->error_rate = 0;
   v->repeats = 0;
-#ifdef HAVE_MBELIB
-  mbe_initMbeParms(&v->cur,&v->prev,&v->enhanced);
   memset(v->last,0,sizeof v->last);
-#endif
+  vocoder_reset(v->back);
 }
 
 void p25_vocoder_destroy(struct p25_vocoder *v){
+  if(v == NULL)
+    return;
+  vocoder_free(v->back);
   FREE(v);
 }
 
-#ifdef HAVE_MBELIB
-static void to_pcm(int16_t pcm[P25_AUDIO_FRAME],float const f[P25_AUDIO_FRAME]){
-  for(int i=0; i < P25_AUDIO_FRAME; i++){
-    float const s = Mbe_gain * f[i];
-    pcm[i] = (int16_t)(s > 32767 ? 32767 : s < -32767 ? -32767 : lrintf(s));
-  }
+// Muted: silence, and the back end starts afresh
+static void mute(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME]){
+  memset(pcm,0,P25_AUDIO_FRAME * sizeof pcm[0]);
+  vocoder_reset(v->back);
 }
 
-// AMBE+2 through mbelib's own frame rules (repeat when errs2 > 3, mute after three repeats). A
-// lost frame is the last one again with errs2 4, which mbelib repeats
+// AMBE+2, by the rules of mbelib's own AMBE+2 frame decoding, which this used until the back ends
+// were split off, kept as they were: the frame is always decoded; an erasure or tone frame
+// (VOCODER_SILENCE) is silence and a reset; otherwise it is repeated when errs2 > 3, and muted
+// (silence and a reset) after Max_repeats repeats in a row. A lost frame is the last one again with
+// errs2 4. A frame muted, or silent, is reported as speech: mbelib's repeat count, from which this
+// was reported, is cleared by its reset
 static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int errs,int errs2){
   if(bits != NULL){
     for(int i=0; i < P25P2_AMBE_INFO_BITS; i++)
-      v->last[i] = (char)(bits[i] & 1);
+      v->last[i] = (uint8_t)(bits[i] & 1);
   } else {
     errs = 4;
     errs2 = 4;
   }
-  char err_str[64];
-  if(errs2 > (int)sizeof err_str - 8)
-    errs2 = sizeof err_str - 8; // mbelib writes one character per error
-  float f[P25_AUDIO_FRAME];
-  memset(f,0,sizeof f);
-  mbe_processAmbe2450Dataf(f,&errs,&errs2,err_str,v->last,&v->cur,&v->prev,&v->enhanced,Uvquality);
-  to_pcm(pcm,f);
-  if(v->cur.repeat > Max_repeats)
-    return P25_VOICE_MUTED;
-  return v->cur.repeat > 0 ? P25_VOICE_REPEAT : P25_VOICE_SPEECH;
+  enum vocoder_take const take = vocoder_frame(v->back,v->last,errs,errs2);
+  if(take == VOCODER_SILENCE){
+    v->repeats = 0;
+    mute(v,pcm);
+    return P25_VOICE_SPEECH;
+  }
+  bool const repeat = take != VOCODER_PARAMS || errs2 > Ambe_repeat_errors;
+  if(repeat)
+    v->repeats++;
+  else
+    v->repeats = 0;
+  if(v->repeats > Max_repeats){
+    v->repeats = 0;
+    mute(v,pcm);
+    return P25_VOICE_SPEECH;
+  }
+  vocoder_synth(v->back,pcm,repeat);
+  return repeat ? P25_VOICE_REPEAT : P25_VOICE_SPEECH;
 }
-#endif
 
 // IMBE, TIA-102.BABA: eR = 0.95 eR + 0.000365 eT; repeat the previous frame when e0 >= 2 and
 // eT >= 10 + 40 eR (or when the fundamental frequency is invalid); mute while eR > 0.0875,
@@ -247,47 +263,31 @@ static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FR
 // data also seeds the mask of c1-c6) and a total above a threshold that rises with the rate
 enum p25_voice p25_vocoder_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int e0,int total){
   assert(v != NULL && pcm != NULL);
-#ifdef HAVE_MBELIB
   if(v->codec == P25_CODEC_AMBE2)
     return ambe_decode(v,pcm,bits,e0,total);
-#endif
   bool repeat = true; // a lost frame is repeated
   if(bits != NULL){
     v->error_rate = 0.95f * v->error_rate + 0.000365f * total;
     repeat = e0 >= 2 && total >= 10 + 40 * v->error_rate;
   }
-  bool const mute = v->error_rate > 0.0875f;
-#ifdef HAVE_MBELIB
-  if(!repeat && !mute){
-    char d[P25_IMBE_INFO_BITS]; // u0 .. u7, each msb first, which is mbelib's imbe_d[] order
+  bool const muted = v->error_rate > 0.0875f;
+  if(!repeat && !muted){
+    uint8_t d[P25_IMBE_INFO_BITS]; // u0 .. u7, each msb first: vocoder.h's order
     for(int i=0; i < P25_IMBE_INFO_BITS; i++)
-      d[i] = (char)(bits[i] & 1);
-    if(mbe_decodeImbe4400Parms(d,&v->cur,&v->prev) != 0)
+      d[i] = (uint8_t)(bits[i] & 1);
+    if(vocoder_frame(v->back,d,e0,total) != VOCODER_PARAMS)
       repeat = true; // invalid fundamental or harmonic count
   }
-  if(repeat){
-    mbe_useLastMbeParms(&v->cur,&v->prev);
+  if(repeat)
     v->repeats++;
-  } else
+  else
     v->repeats = 0;
-  if(mute || v->repeats > Max_repeats){
-    memset(pcm,0,P25_AUDIO_FRAME * sizeof pcm[0]);
-    mbe_initMbeParms(&v->cur,&v->prev,&v->enhanced);
+  if(muted || v->repeats > Max_repeats){
+    mute(v,pcm);
     return P25_VOICE_MUTED;
   }
-  // The rest of mbe_processImbe4400Dataf(), whose own repeat rule is 'more than 5 bits corrected'
-  float f[P25_AUDIO_FRAME];
-  mbe_moveMbeParms(&v->cur,&v->prev);
-  mbe_spectralAmpEnhance(&v->cur);
-  mbe_synthesizeSpeechf(f,&v->cur,&v->enhanced,Uvquality);
-  mbe_moveMbeParms(&v->cur,&v->enhanced);
-  to_pcm(pcm,f);
+  vocoder_synth(v->back,pcm,repeat);
   return repeat ? P25_VOICE_REPEAT : P25_VOICE_SPEECH;
-#else
-  (void)repeat; (void)mute;
-  memset(pcm,0,P25_AUDIO_FRAME * sizeof pcm[0]);
-  return P25_VOICE_MUTED;
-#endif
 }
 
 // ---------------------------------------------------------------------------
