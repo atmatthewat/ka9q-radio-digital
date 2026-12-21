@@ -5,7 +5,7 @@ Matthew Kaufman, KA6SQG, November 2026
 *dmrd* decodes ETSI DMR (TS 102 361) signals from *radiod*: repeater outputs, both timeslots, on conventional and multi-site systems (Motorola Capacity Plus and IP Site Connect, amateur repeaters and networks). Like *p25d* and *pcmrecord*, it listens to a multicast group and handles every channel (SSRC) on it at once, each in its own receiver thread. It:
 
 - logs every transmission on each timeslot, with its talkgroup or unit, source, colour code, how it began and ended, and its encryption state;
-- sends the speech of clear (unencrypted) calls as ka9q-radio RTP audio streams that *monitor* plays and *pcmrecord* records (when built with mbelib);
+- sends the speech of clear (unencrypted) calls as ka9q-radio RTP audio streams that *monitor* plays and *pcmrecord* records (when built with a vocoder);
 - when several repeaters carry the same call at once, as the repeaters of a multi-site system do, makes one stream of it and takes each 20 ms of speech from whichever repeater received it best;
 - decodes control signalling (CSBKs and multi-block CSBKs, short link control) and logs it with what it says about the site: its identity, the rest channel, neighbours, channel grants and releases;
 - follows trunked calls: when a site announces a call on a repeater no channel carries (a Capacity Plus Site Status, a Tier III, Connect Plus, Capacity Max or Hytera grant), it asks *radiod* for that repeater for as long as the call lasts.
@@ -88,7 +88,7 @@ monitor dmr-pcm.local
 
 ### The vocoder
 
-DMR's vocoder is the AMBE+2 half rate vocoder of P25 Phase 2, and *dmrd* uses the same one as *p25d*: mbelib, when it is found at build time. See *p25d.md* (**The vocoder**, and **Things to know**) for what mbelib does and does not do, and its README's caution about patents.
+DMR's vocoder is the AMBE+2 half rate vocoder of P25 Phase 2, and *dmrd* uses the same one as *p25d*: the back end chosen with **make VOCODER=** (mbelib when it is found at build time, none, or one of your own). See *p25d.md* (**The vocoder**, and **Things to know**) for how to choose or supply one, and for what mbelib does and does not do, and its README's caution about patents.
 
 ## Packet data
 

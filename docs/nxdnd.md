@@ -48,7 +48,7 @@ Every channel of a site sends the site's radio access number (RAN) in its frames
 
 ## Voice and encryption
 
-Speech needs mbelib when *nxdnd* is built. Half rate (EHR) and full rate (EFR) voice are both decoded. A group call's stream has its talkgroup as SSRC, so a listener sees one stream per talkgroup whichever channel carries the call; any other call's stream has the channel's SSRC. Talkgroups are unique only within a system, so run one *nxdnd* and one output group for each.
+Speech needs a vocoder built in: the back end chosen with **make VOCODER=** when *nxdnd* is built, mbelib by default when it is found (see *p25d.md*, **The vocoder**, for how to choose or supply one). Half rate (EHR) and full rate (EFR) voice are both decoded. A group call's stream has its talkgroup as SSRC, so a listener sees one stream per talkgroup whichever channel carries the call; any other call's stream has the channel's SSRC. Talkgroups are unique only within a system, so run one *nxdnd* and one output group for each.
 
 Encrypted voice is never decoded. The rule is that of *p25d* and *dmrd*: a transmission starts clear, the last word wins, and nothing is held back to be confirmed. The word is the cipher type in the call's header, repeated through the call. If the header is missed, encrypted voice is decoded as noise until the next one: up to about 0.3 seconds at 9600 bps and twice that at 4800, or a little longer with DES or AES.
 

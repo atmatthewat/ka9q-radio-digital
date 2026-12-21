@@ -16,7 +16,8 @@ what a site says about itself.
 .PP
 The speech of clear (unencrypted) calls, half rate or full rate, can be sent as
 8 kHz RTP audio streams that monitor plays and pcmrecord records (when nxdnd is
-built with mbelib). A group call's stream is its talkgroup.
+built with a vocoder: make VOCODER=, mbelib by default when it is found; see
+p25d(8)). A group call's stream is its talkgroup.
 .PP
 When a control channel grants a call on a frequency no channel carries, nxdnd
 asks radiod for it, for as long as it is needed.
@@ -32,7 +33,7 @@ Add an input group. May be repeated; positional groups are also accepted.
 .TP
 .B "\-R group, \-\-pcm\-out group"
 Send decoded speech to this multicast group. Without it no audio is sent.
-Needs an nxdnd built with mbelib.
+Needs an nxdnd built with a vocoder.
 .TP
 .B "\-N name, \-\-name name"
 Name the voice output is advertised under. Default nxdnd.

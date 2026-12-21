@@ -22,9 +22,10 @@ systemd template units named after the input group, and ka9q-radio's own status 
 - **ka9q-radio**, built or installed: the headers and the libraries `libstatus.a`, `libdsp.a` and
   `libradio.a`, and its build dependencies (iniparser, opus and fftw headers, because `radio.h` includes
   them; libbsd on Linux).
-- **mbelib** (https://github.com/szechyjs/mbelib), optional: the IMBE and AMBE+2 vocoders. When its header
-  `mbelib.h` is found at build time the daemons speak; without it they still decode and log everything,
-  and *p25d* can still send the vocoder frames themselves (`-F`) for a vocoder of your own.
+- A vocoder, optional: the IMBE and AMBE+2 speech decoding, a back end chosen at build time (see
+  [The vocoder](#the-vocoder)). The default is **mbelib** (https://github.com/szechyjs/mbelib) when its
+  header `mbelib.h` is found. Without a vocoder the daemons still decode and log everything, and *p25d*
+  can still send the vocoder frames themselves (`-F`) for a vocoder of your own.
 - GNU make and a C compiler (gcc or clang); Linux or macOS.
 
 ## Building
@@ -49,6 +50,28 @@ directories come from there.
 For mbelib in a place the compiler doesn't search, add for example
 `CPPFLAGS=-I/opt/mbelib/include LDFLAGS=-L/opt/mbelib/lib`. `make BUILD=debug` builds for debugging,
 `make SANITIZE=1` with ASan and UBSan, and `make NATIVE=0` without `-march=native`, as in ka9q-radio.
+
+### The vocoder
+
+Speech comes from one vocoder back end, chosen when the daemons are built, with `VOCODER`:
+
+    make                        # mbelib if mbelib.h is found, else none
+    make VOCODER=mbelib         # mbelib (src/vocoder_mbelib.c)
+    make VOCODER=none           # no speech; everything else works (src/vocoder_none.c)
+    make VOCODER=/path/to/myvocoder.c VOCODER_CPPFLAGS=-I/path/to/include \
+         VOCODER_LIBS="-L/path/to/lib -lmyvocoder"
+
+A back end of your own is one C file, kept wherever you like, that includes `vocoder.h` and defines the six
+functions it declares. `src/vocoder.h` says exactly what each one gets and must do: the error-corrected
+information bits of a frame and their order, the error counts, the 160 samples of 8 kHz speech to make,
+and which rules (repeating and muting frames) stay with the decoders. `VOCODER_CPPFLAGS` is used to compile
+it and `VOCODER_LIBS` to link the daemons and tests; for mbelib `VOCODER_LIBS` is `-lmbe` unless given. A
+relative path is taken from the directory `make` runs in. Nothing else in the tree changes, and `make test`
+runs every test against it. `tests/vocoder/vocoder_pattern.c` is a small example, a stand-in that makes a
+recognisable pattern instead of speech.
+
+Changing `VOCODER` (or its flags) rebuilds the back end and relinks, so give the same one to `make test` and
+`make install`.
 
 `make test` runs the self-tests: message decoders, trackers and encryption rules, FEC, the NXDN receiver on
 generated signals, and the daemons' following policy. They need no recording and no *radiod*. A few send

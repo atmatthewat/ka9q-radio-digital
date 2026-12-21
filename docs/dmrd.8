@@ -18,7 +18,7 @@ packet data (headers, and the location, text, registration and short data
 applications).
 .PP
 The speech of clear (unencrypted) calls can be sent as 8 kHz RTP audio streams
-that monitor plays and pcmrecord records (when dmrd is built with mbelib). A
+that monitor plays and pcmrecord records (when dmrd is built with a vocoder). A
 group call's stream is its talkgroup; when several repeaters carry the same
 call, as a multi-site system's do, dmrd makes one stream of it and takes each
 20 ms of speech from whichever repeater received it best.
@@ -38,7 +38,7 @@ Add an input group. May be repeated; positional groups are also accepted.
 .TP
 .B "\-R group, \-\-pcm\-out group"
 Send decoded speech to this multicast group. Without it no audio is sent.
-Needs a dmrd built with mbelib.
+Needs a dmrd built with a vocoder.
 .TP
 .B "\-N name, \-\-name name"
 Name the voice output is advertised under. Default: not advertised.
@@ -235,8 +235,10 @@ Hytera signalling, a site with more than one repeater, packet data, and more
 than one radiod.
 .TP
 .B "The vocoder is optional."
-Speech decoding uses mbelib, as p25d does; see p25d(8) for what it does and
-does not do, and its README's caution about patents.
+Speech decoding uses the vocoder back end chosen at build time (make
+VOCODER=), as p25d does: mbelib by default when it is found. See p25d(8) for
+how to choose or supply one, for what mbelib does and does not do, and for its
+README's caution about patents.
 .TP
 .B "Talkgroup numbers are unique only within one system."
 Run one dmrd, with its own output group, per system, or accept that two

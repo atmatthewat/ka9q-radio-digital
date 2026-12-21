@@ -19,7 +19,7 @@ both timeslots of a carrier from one radiod channel.
 .PP
 The speech of clear (unencrypted) calls can be sent as an 8 kHz RTP audio
 stream that monitor plays and pcmrecord records (when p25d is built with
-mbelib), and the vocoder frames
+a vocoder), and the vocoder frames
 themselves can be sent as an RTP stream for a vocoder of your own. The receive
 filter is chosen for each channel from its signal and needs no setting.
 .PP
@@ -34,11 +34,11 @@ Add an input group. May be repeated; positional groups are also accepted.
 .TP
 .B "\-R group, \-\-pcm\-out group"
 Send decoded speech to this multicast group. Without it no audio is sent.
-Needs a p25d built with mbelib.
+Needs a p25d built with a vocoder.
 .TP
 .B "\-F group, \-\-frames\-out group"
 Send the vocoder frames (IMBE, AMBE+2) to this multicast group. Works without
-mbelib.
+a vocoder.
 .TP
 .B "\-E, \-\-frames\-encrypted"
 With \-F, also send the frames of encrypted voice, flagged as encrypted, with
@@ -253,7 +253,10 @@ control channel have been tested only from a recording of a real Phase 2 voice
 channel and from generated signals, both through a real radiod.
 .TP
 .B "The vocoder is optional, and not a complete one."
-Speech decoding uses mbelib, which is optional when p25d is built. mbelib
+Speech decoding uses the vocoder back end chosen when p25d is built (make
+VOCODER=mbelib, the default when mbelib.h is found; VOCODER=none; or
+VOCODER=/path/to/backend.c, one C file implementing src/vocoder.h, with
+VOCODER_CPPFLAGS and VOCODER_LIBS for what it needs). mbelib
 decodes the vocoder parameters, enhances the spectral amplitudes and
 synthesises voiced speech as the standards describe, but it takes shortcuts
 (checked for IMBE in mbelib 1.3.0): unvoiced bands are made from a few
@@ -261,11 +264,11 @@ random-phase sinusoids and a little noise instead of shaped white noise, which
 is the audible difference; the standard's adaptive smoothing at high error
 rates is absent; silence frames are not treated as such; and it uses the C
 library's rand(), so its output is not repeatable bit for bit. p25d applies
-the standard's frame repeat and mute rules itself. The vocoder is called
-through a small interface, so a complete implementation can take its place,
-and \-F gives the frames to a vocoder of your own. The author has one that
-follows the specification more closely, but it is not yet packaged for
-distribution. mbelib's README says it is
+the standard's frame repeat and mute rules itself, whatever the back end. The
+vocoder is called through that interface, so a complete implementation can
+take its place, and \-F gives the frames to a vocoder of your own. The author
+has one that follows the specification more closely, but it is not yet
+packaged for distribution. mbelib's README says it is
 for educational purposes only and that the algorithms may be covered by
 patents, so packagers may prefer to build without it.
 .TP
