@@ -29,7 +29,9 @@ DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_
 	options_init pktencode residual_age readacross readacross_call ta_fid skew seqtable seqthreads \
 	policy timeslots probe_purpose ownstream csbkfix attach learn
 
-NXDN_TESTS :=
+# nxdn/: the tracker, talker aliases, and the receiver on signals from a generator written from
+# the NXDN specification (nxdngen.c)
+NXDN_TESTS := trunk alias rx
 
 TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS))
 
