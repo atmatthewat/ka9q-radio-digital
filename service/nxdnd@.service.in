@@ -1,0 +1,26 @@
+# systemd unit for the NXDN decoder
+# The instance is the I/Q multicast group to decode, e.g., systemctl enable --now nxdnd@nxdn-iq.local
+# Every channel (SSRC) on the group is decoded; events from all instances are appended to /var/log/nxdnd.log
+# For voice output add -R, e.g. with systemctl edit: ExecStart= then ExecStart=@sbindir@/nxdnd -R nxdn-pcm.local %i
+
+[Unit]
+Description=NXDN decoder %i
+Wants=lan.target
+After=lan.target
+
+[Service]
+User=radio
+Group=radio
+Type=simple
+StandardOutput=append:/var/log/nxdnd.log
+StandardError=journal
+ExecStart=@sbindir@/nxdnd %i
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+SyslogIdentifier=nxdnd@%i
+LogRateLimitBurst=200
+LogRateLimitIntervalSec=20
+
+[Install]
+WantedBy=multi-user.target

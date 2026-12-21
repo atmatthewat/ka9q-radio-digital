@@ -1,0 +1,125 @@
+.\" Manual page for nxdnd; the full description is docs/nxdnd.md.
+.\" Source: src/nxdnd.c
+.TH "NXDND" "8" "December 21, 2026" "ka9q-radio" "ka9q-radio Manual"
+.SH NAME
+nxdnd \- decode NXDN channels from radiod and follow trunked calls
+.SH SYNOPSIS
+.B nxdnd
+.RI "[options] [-I input ...] [-R output] [-f sites] [input ...]"
+.SH DESCRIPTION
+nxdnd listens to one or more multicast groups carrying complex baseband (I/Q)
+channels from radiod and decodes every NXDN channel on them, at 4800 or 9600
+bps, each channel in its own thread: conventional channels, and the control and
+traffic channels of trunked (Type\-C) systems. It logs every call with its
+talkgroup or unit, its talker, the talker's alias and its encryption state, and
+what a site says about itself.
+.PP
+The speech of clear (unencrypted) calls, half rate or full rate, can be sent as
+8 kHz RTP audio streams that monitor plays and pcmrecord records (when nxdnd is
+built with mbelib). A group call's stream is its talkgroup.
+.PP
+When a control channel grants a call on a frequency no channel carries, nxdnd
+asks radiod for it, for as long as it is needed.
+.PP
+This page is a summary. The package's docs/nxdnd.md describes the radiod
+configuration, the sites file, call following, the encryption rule and the log
+in full.
+.SH OPTIONS
+.TP
+.B "\-I group, \-\-input group"
+Add an input group. May be repeated; positional groups are also accepted.
+.TP
+.B "\-R group, \-\-pcm\-out group"
+Send decoded speech to this multicast group. Without it no audio is sent.
+Needs an nxdnd built with mbelib.
+.TP
+.B "\-N name, \-\-name name"
+Name the voice output is advertised under. Default nxdnd.
+.TP
+.B "\-T ttl, \-\-ttl ttl"
+Multicast TTL of the voice output. Default 0: this host only.
+.TP
+.B "\-p tos, \-\-tos tos"
+IP type of service of the voice output. Default 184 (expedited forwarding).
+.TP
+.B "\-f file, \-\-sites file"
+The sites file: one section per trunked site, with its frequencies and their
+channel numbers. See SITES.
+.TP
+.B "\-a ran, \-\-ran ran"
+Decode only frames with this radio access number, 0\-63, on channels no site
+lists. Default: any, or on a trunked site its own, once it has said it.
+.TP
+.B "\-n, \-\-no\-follow"
+Do not ask radiod for channels: decode only those already there.
+.TP
+.B "\-g list, \-\-talkgroups list"
+Follow, and send the speech of, group calls on only these talkgroups, for
+example 1,3,9000\-9099. May be repeated. Unit and telephone calls, and a call
+whose talkgroup is not known yet, are not affected.
+.TP
+.B "\-x list, \-\-exclude list"
+Never follow, nor send, group calls on these talkgroups. May be repeated.
+.TP
+.B "\-e, \-\-encrypted"
+Follow encrypted calls too. They are logged, never decoded.
+.TP
+.B "\-m n, \-\-max\-calls n"
+Follow at most n calls at once on each site. Default: no limit.
+.TP
+.B "\-H seconds, \-\-hangtime seconds"
+Keep a traffic channel this long after its last call, for the next one there.
+Default 30; 0 releases it at once.
+.TP
+.B "\-S ssrc, \-\-ssrc ssrc"
+Decode only this channel. Turns call following off.
+.TP
+.B "\-o source, \-\-source source"
+Accept only this sender, by name or address (source-specific multicast).
+.TP
+.B "\-A interface, \-\-iface interface"
+Set default multicast interface.
+.TP
+.B "\-t seconds, \-\-timeout seconds"
+Close a channel after this long without data. Default 20.
+.TP
+.B "\-u seconds, \-\-update seconds"
+Interval between the status lines that \-v turns on. Default 10.
+.TP
+.B "\-l locale, \-\-locale locale"
+Locale for number formatting. Default $LANG.
+.TP
+.B "\-v, \-\-verbose"
+Also log each message (one that repeats, at most once a minute), channels asked
+for and let go, and a status line for each channel. Twice: every message.
+.TP
+.B "\-V, \-\-version"
+Print version and exit.
+.SH RADIOD CONFIGURATION
+nxdnd needs I/Q, not demodulated audio. The sample rate says which NXDN rate a
+channel is: 19.2 kHz for 9600 bps, with a filter of +/\-6.25 kHz, or 9.6 kHz for
+4800 bps, with +/\-4.5 kHz. The AGC must be off. See
+config/examples/fragments/nxdn.conf.
+.SH SITES
+One section per site. system and site name it in the log. freq lists its
+frequencies, channel their channel numbers in the same order (0 if one is not
+known). frequency\-base and frequency\-step give a rule in place of a list;
+dfa\-base and dfa\-step are for a site that names frequencies by a base and step
+of its own; ran gives the radio access number before the site has. See
+config/examples/nxdnd\-sites.conf.
+.PP
+A site that names frequencies directly needs no section.
+.SH SIGNALS
+SIGUSR1 raises the verbosity, SIGUSR2 lowers it. SIGTERM and SIGINT release the
+channels nxdnd asked for and end it.
+.SH EXAMPLES
+.EX
+nxdnd nxdn-iq.local
+nxdnd -v -f sites.conf -R nxdn-pcm.local nxdn-iq.local
+.EE
+.SH SEE ALSO
+.BR radiod (8),
+.BR p25d (8),
+.BR dmrd (8),
+.BR monitor (1),
+.BR pcmrecord (1)
