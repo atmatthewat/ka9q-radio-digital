@@ -742,7 +742,8 @@ static void site_info(struct nxdn_trunk *t,struct nxdn_msg const *m,int64_t now)
   struct nxdn_trunk_site *s = &t->site;
   bool changed = !s->known || s->location != m->location || s->access.dfa != m->access.dfa
     || s->access.step != m->access.step || s->access.base != m->access.base || s->services != m->services
-    || s->isolated != m->site_isolated || !same_chan(s->control[0],m->control[0]) || s->control[1].valid != m->control[1].valid
+    || s->isolated != m->site_isolated || s->control[0].valid != m->control[0].valid || s->control[1].valid != m->control[1].valid // none in the DFA version
+    || (m->control[0].valid && !same_chan(s->control[0],m->control[0]))
     || (m->control[1].valid && !same_chan(s->control[1],m->control[1]));
   s->known = true;
   s->location = m->location;
