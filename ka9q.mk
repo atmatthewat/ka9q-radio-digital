@@ -130,7 +130,13 @@ override CPPFLAGS += $(KA9Q_CPPFLAGS)
 override CFLAGS += $(DOPTS) $(ARCHOPTS) $(COPTS) $(INCLUDES)
 
 # ka9q-radio's libraries and the header its makefile generates, made there by its own makefile when missing
-ifneq ($(KA9Q_DEPS),)
-$(KA9Q_DEPS) $(KA9Q_HEADERS):
+# One recipe makes them all (under -j a rule per file would run ka9q-radio's makefile several times at once)
+KA9Q_MISSING := $(filter-out $(wildcard $(KA9Q_DEPS) $(KA9Q_HEADERS)),$(KA9Q_DEPS) $(KA9Q_HEADERS))
+ifneq ($(KA9Q_MISSING),)
+$(firstword $(KA9Q_MISSING)):
 	+$(MAKE) -C $(KA9Q_SRC) config_paths.h libstatus.a libdsp.a libradio.a avahi.o
+KA9Q_MISSING_REST := $(wordlist 2,$(words $(KA9Q_MISSING)),$(KA9Q_MISSING))
+ifneq ($(KA9Q_MISSING_REST),)
+$(KA9Q_MISSING_REST): $(firstword $(KA9Q_MISSING))
+endif
 endif
