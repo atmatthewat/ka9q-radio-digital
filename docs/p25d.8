@@ -1,4 +1,4 @@
-.\" Manual page for p25d; the full description is docs/p25d.md.
+.\" Manual page for p25d (ka9q-radio-digital); the full description is docs/p25d.md.
 .\" Source: src/p25d.c
 .TH "P25D" "8" "November 22, 2026" "ka9q-radio" "ka9q-radio Manual"
 .SH NAME
@@ -23,7 +23,8 @@ mbelib), and the vocoder frames
 themselves can be sent as an RTP stream for a vocoder of your own. The receive
 filter is chosen for each channel from its signal and needs no setting.
 .PP
-This page is a summary. The package's docs/p25d.md describes the radiod
+This page is a summary. docs/p25d.md in ka9q-radio-digital
+(https://github.com/atmatthewat/ka9q-radio-digital) describes the radiod
 configuration, call following, the encryption rule, the frame packet format
 and the log lines in full.
 .SH OPTIONS
@@ -129,7 +130,7 @@ p25d needs I/Q, not demodulated audio, at 19.2 kHz (four samples per 4800 baud
 symbol), with the AGC off and a fixed gain. For a trunked system configure
 only the control channel (for a site that moves its control channel, every
 frequency it can move to: see below); for a conventional channel configure it
-the same way. An example is in config/examples/fragments/p25.conf:
+the same way. An example is in examples/fragments/p25.conf:
 .PP
 .nf
 [P25]
@@ -314,9 +315,10 @@ The deny list (\-x) tests only a call's own talkgroup, while the allow list
 systems heard at once give the second one no voice.
 .TP
 .B "The frame stream's numbers are p25d's own."
-RTP payload type 97 and encoding value 12 are not in ka9q-radio's rtp.h. No
-other ka9q-radio program reads the stream, and the numbers may change if the
-package assigns them.
+RTP payload type 97 and encoding value 12 were not in ka9q-radio's rtp.h when
+p25d was written (newer versions reserve 12 as VOCODER_FRAMES). No ka9q-radio
+program reads the stream, and p25d sends 12 whichever version it was built
+against.
 .TP
 .B "TTL and [global]."
 radiod makes a voice channel asked for on demand from its [global] section:
@@ -348,7 +350,7 @@ dsd-neo and dsd-fme, ISC, read them the same way), the four members of an
 L3Harris Phase 2 regroup (sdrtrunk) and Motorola's Phase 2 regroup channel
 update taken as its trunking block (sdrtrunk). GNU Radio (GPL-3)
 was used to investigate the signal processing chain; no GNU Radio code is in
-this tree.
+this package.
 Speech decoding uses mbelib (https://github.com/szechyjs/mbelib) when it is
 installed.
 .PP
@@ -359,7 +361,7 @@ That is especially true of the front-end signal processing: the approach to
 receive filtering, carrier frequency tracking, symbol timing recovery and
 frame sync was originally written for those receivers and tuned there.
 Those receivers are not ka9q-radio code: what is here is that work, rewritten
-by the author in plain C for this tree with the assistance of Anthropic's
+by the author in plain C for ka9q-radio with the assistance of Anthropic's
 Claude (the Fable and Opus models).
 .SH FILES
 .TP
@@ -367,8 +369,9 @@ Claude (the Fable and Opus models).
 systemd template unit; the instance name is the input group. Its output is
 appended to /var/log/p25d.log.
 .TP
-.B config/examples/fragments/p25.conf
-Example radiod section.
+.B examples/fragments/p25.conf
+Example radiod section, in ka9q-radio's shared data folder
+(/usr/local/share/ka9q-radio by default).
 .SH EXAMPLES
 Decode a group, follow its calls and send the speech of clear calls:
 .PP

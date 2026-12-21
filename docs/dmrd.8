@@ -1,4 +1,4 @@
-.\" Manual page for dmrd; the full description is docs/dmrd.md.
+.\" Manual page for dmrd (ka9q-radio-digital); the full description is docs/dmrd.md.
 .\" Source: src/dmrd.c
 .TH "DMRD" "8" "November 24, 2026" "ka9q-radio" "ka9q-radio Manual"
 .SH NAME
@@ -27,7 +27,8 @@ With a sites file (\-f) dmrd knows which repeaters make up each site. When a
 site announces a call, or its rest channel, on a repeater no channel carries,
 dmrd asks radiod for that repeater for as long as it is needed.
 .PP
-This page is a summary. The package's docs/dmrd.md describes the radiod
+This page is a summary. docs/dmrd.md in ka9q-radio-digital
+(https://github.com/atmatthewat/ka9q-radio-digital) describes the radiod
 configuration, the sites file, call following, voting, the encryption rule and
 the log lines in full.
 .SH OPTIONS
@@ -141,7 +142,7 @@ dmrd needs I/Q, not demodulated audio, at 19.2 kHz (four samples per 4800 baud
 symbol), with the AGC off and a fixed gain. Configure every repeater output to
 decode; for a trunked site, at least its rest or control channel. Give the I/Q
 its own group, one nothing else listens to. An example is in
-config/examples/fragments/dmr.conf:
+examples/fragments/dmr.conf:
 .PP
 .nf
 [DMR]
@@ -184,7 +185,7 @@ same order (none for a conventional site). learn\-crc\-masks is as \-L for the
 site, and compressed\-talkgroups = yes says that the system's talkgroups are in
 the dialable form of TS 102 361\-2 annex C (Hytera Tier III), so that a group
 call's talkgroup is converted to the number a user dials before it is used.
-See config/examples/dmrd\-sites.conf.
+See examples/dmrd\-sites.conf.
 .PP
 A Capacity Plus site's rest channel, when it is on a repeater no channel
 carries, is asked for and kept while the site names it. When every channel
@@ -224,7 +225,7 @@ are released.
 .SH NOTES
 .TP
 .B "What has been tested."
-On the air, from this tree's radiod with an Airspy R2: a Motorola Capacity Plus
+On the air, from ka9q-radio's radiod with an Airspy R2: a Motorola Capacity Plus
 system of three sites (wide-area calls, rest channel moves, both slots), with a
 sites file and without, call and rest channel following on it, and 67 amateur
 repeater outputs at once. From recordings and generated signals: each layer,
@@ -270,7 +271,7 @@ That is especially true of the front-end signal processing: the approach to
 receive filtering, carrier frequency tracking, symbol timing recovery and
 burst framing was originally written for those receivers and tuned there.
 Those receivers are not ka9q-radio code: what is here is that work, rewritten
-by the author in plain C for this tree with the assistance of Anthropic's
+by the author in plain C for ka9q-radio with the assistance of Anthropic's
 Claude (the Fable and Opus models).
 .SH FILES
 .TP
@@ -278,11 +279,12 @@ Claude (the Fable and Opus models).
 systemd template unit; the instance name is the input group. Its output is
 appended to /var/log/dmrd.log.
 .TP
-.B config/examples/fragments/dmr.conf
-Example radiod section.
+.B examples/fragments/dmr.conf
+Example radiod section, in ka9q-radio's shared data folder
+(/usr/local/share/ka9q-radio by default).
 .TP
-.B config/examples/dmrd-sites.conf
-Example sites file.
+.B examples/dmrd-sites.conf
+Example sites file, in the same folder.
 .SH EXAMPLES
 Decode a group and send the speech of clear calls:
 .PP

@@ -1,4 +1,4 @@
-.\" Manual page for nxdnd; the full description is docs/nxdnd.md.
+.\" Manual page for nxdnd (ka9q-radio-digital); the full description is docs/nxdnd.md.
 .\" Source: src/nxdnd.c
 .TH "NXDND" "8" "December 21, 2026" "ka9q-radio" "ka9q-radio Manual"
 .SH NAME
@@ -21,7 +21,8 @@ built with mbelib). A group call's stream is its talkgroup.
 When a control channel grants a call on a frequency no channel carries, nxdnd
 asks radiod for it, for as long as it is needed.
 .PP
-This page is a summary. The package's docs/nxdnd.md describes the radiod
+This page is a summary. docs/nxdnd.md in ka9q-radio-digital
+(https://github.com/atmatthewat/ka9q-radio-digital) describes the radiod
 configuration, the sites file, call following, the encryption rule and the log
 in full.
 .SH OPTIONS
@@ -99,14 +100,15 @@ Print version and exit.
 nxdnd needs I/Q, not demodulated audio. The sample rate says which NXDN rate a
 channel is: 19.2 kHz for 9600 bps, with a filter of +/\-6.25 kHz, or 9.6 kHz for
 4800 bps, with +/\-4.5 kHz. The AGC must be off. See
-config/examples/fragments/nxdn.conf.
+examples/fragments/nxdn.conf in ka9q-radio's shared data folder
+(/usr/local/share/ka9q-radio by default).
 .SH SITES
 One section per site. system and site name it in the log. freq lists its
 frequencies, channel their channel numbers in the same order (0 if one is not
 known). frequency\-base and frequency\-step give a rule in place of a list;
 dfa\-base and dfa\-step are for a site that names frequencies by a base and step
 of its own; ran gives the radio access number before the site has. See
-config/examples/nxdnd\-sites.conf.
+examples/nxdnd\-sites.conf.
 .PP
 A site that names frequencies directly needs no section.
 .SH SIGNALS
