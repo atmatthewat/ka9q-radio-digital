@@ -13,7 +13,8 @@ DAEMONS = p25d dmrd nxdnd
 LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o
 # P25 Phase 1 and Phase 2; p25audio.o (voice output and the vocoder) and the AMBE+2 and IMBE
 # channel decoders are used by the other modes too
-LIBP25 = p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o p25audio.o
+LIBP25 = p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o p25audio.o \
+	vocoder_none.o
 LIBDMR = dmrfec.o dmrtypes.o dmrrx.o dmrsink.o dmrmsg.o dmrcall.o dmrcsbk.o dmrsite.o dmrdata.o dmrdataapp.o \
 	dmrpacket.o dmrchan.o dmraudio.o dmrvote.o
 LIBNXDN = nxdnfec.o nxdnframe.o nxdnmsg.o nxdnrx.o nxdntrunk.o nxdnalias.o nxdnaudio.o
