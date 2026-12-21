@@ -1,0 +1,58 @@
+# -*- makefile -*-
+# The digital mode decoders: one daemon per mode, each linking only the libraries it uses
+# Copyright 2026, Matthew Kaufman, KA6SQG
+
+.DEFAULT_GOAL := all
+TOP := $(abspath ..)
+include $(TOP)/ka9q.mk
+
+DAEMONS = p25d dmrd
+
+## libraries
+# shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests
+LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o
+# P25 Phase 1 and Phase 2; p25audio.o (voice output and the vocoder) is used by the other modes too
+LIBP25 = p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o p25audio.o
+LIBDMR = dmrfec.o dmrtypes.o dmrrx.o dmrsink.o dmrmsg.o dmrcall.o dmrcsbk.o dmrsite.o dmrdata.o dmrdataapp.o \
+	dmrpacket.o dmrchan.o dmraudio.o dmrvote.o
+LIBNXDN = nxdnfec.o nxdnframe.o nxdnmsg.o nxdnrx.o nxdntrunk.o nxdnalias.o nxdnaudio.o
+LIBS = libdigital.a libp25.a libdmr.a libnxdn.a
+
+OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) p25d.o dmrd.o
+
+.PHONY: all clean install uninstall
+all: $(DAEMONS) $(LIBS)
+
+p25d: p25d.o libp25.a libdigital.a $(KA9Q_DEPS)
+	$(CC) $(LDFLAGS) -o $@ p25d.o libp25.a libdigital.a $(KA9Q_LIBS) $(MBELIB_LIBS) $(LDLIBS)
+
+dmrd: dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_DEPS)
+	$(CC) $(LDFLAGS) -o $@ dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_LIBS) $(MBELIB_LIBS) -liniparser $(LDLIBS)
+
+libdigital.a: $(LIBDIGITAL)
+libp25.a: $(LIBP25)
+libdmr.a: $(LIBDMR)
+libnxdn.a: $(LIBNXDN)
+$(LIBS):
+	rm -f $@
+	ar rcs $@ $^
+
+p25audio.o: override CPPFLAGS += $(MBELIB_CPPFLAGS)
+
+%.o: %.c $(KA9Q_HEADERS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+install: all
+	install -d -m 0755 $(DESTDIR)$(sbindir)
+	install -m 0755 $(DAEMONS) $(DESTDIR)$(sbindir)
+
+uninstall:
+	rm -f $(addprefix $(DESTDIR)$(sbindir)/,$(DAEMONS))
+
+clean:
+	rm -f *.o *.a *.d $(DAEMONS)
+
+# keep all .o files
+.SECONDARY:
+
+-include $(OBJS:.o=.d)
