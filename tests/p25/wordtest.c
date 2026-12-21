@@ -31,7 +31,7 @@ static void rs_word(int hex[],int nhex,int ndata){
   int eras[63];
   for(int i = 0; i < ndata; i++)
     hex[i] = rnd() & 63;
-  for(int i = 0; i < nhex; i++)
+  for(int i = 0; i < ndata; i++) // the parity positions stay 0: they are erased
     sym[nhex-1-i] = (uint8_t)hex[i];
   for(int j = 0; j < nhex - ndata; j++)
     eras[j] = j; // the parity positions
