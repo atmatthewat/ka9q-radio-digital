@@ -23,7 +23,11 @@ ARGS_p25-proptest := 20000
 $(BIN)/p25-framertest: override CPPFLAGS += -DAFTER=1
 ARGS_p25-framertest := 20000000 100000
 
-DMR_TESTS :=
+# dmr/: messages, CSBKs, the call tracker's rules, sites, packet data, the voter, and dmrd's
+# following policy (dmrd.c included)
+DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_crc follows csbk_pf \
+	options_init pktencode residual_age readacross readacross_call ta_fid skew seqtable seqthreads \
+	policy timeslots probe_purpose ownstream csbkfix attach learn
 
 NXDN_TESTS :=
 
