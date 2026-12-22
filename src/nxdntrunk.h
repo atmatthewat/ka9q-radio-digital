@@ -39,7 +39,8 @@ enum {
 // Times, nanoseconds
 #define NXDN_TRUNK_CALL_TIMEOUT (3000LL * 1000000)     // no frame and no grant: the call has ended
 #define NXDN_TRUNK_CONTROL_LOSS (15LL * 1000000000)    // no control channel message: control lost
-#define NXDN_TRUNK_MOVE_WINDOW (1000LL * 1000000)      // a call granted again elsewhere within this is moved
+#define NXDN_TRUNK_MOVE_WINDOW (1000LL * 1000000)      // a call granted elsewhere within this of its last grant is moved,
+#define NXDN_TRUNK_MOVE_SPAN (500LL * 1000000)         // if it had been granted for no longer than this, and not heard
 #define NXDN_TRUNK_ENCRYPTED_MEMORY (5LL * 1000000000) // an encrypted call is remembered this long after its last grant
 #define NXDN_TRUNK_TX_GAP (1000LL * 1000000)           // no frame of a transmission for this long ends it
 

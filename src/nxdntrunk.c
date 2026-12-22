@@ -41,9 +41,16 @@
 // conversation, not the one talking now: so a grant never changes a call's talker once the traffic
 // channel has named one (the VCALL beats the grant; sdrtrunk, GPL-3, Copyright Dennis Sheirer, met
 // this on the air: NXDNTrafficChannelManager.java). A grant naming another call on the channel ends
-// the call there (END_NEW_CALL). A grant naming a call that is on another channel, whose last frame
-// or grant there is less than NXDN_TRUNK_MOVE_WINDOW old, moves it: one call, not two (CALL_UPDATE
-// with F_MOVED and the new channel). The move begins a new transmission.
+// the call there (END_NEW_CALL).
+//
+// Moves. A site may grant a call on one channel and, a fraction of a second later, on another. The call
+// moves: one call, not two (CALL_UPDATE with F_MOVED and the new channel), and a new transmission. Only
+// such a change of mind is a move (moves()): the same group or unit and the same source, nothing
+// heard on the first channel, its grants there spanning no more than NXDN_TRUNK_MOVE_SPAN and the last
+// less than NXDN_TRUNK_MOVE_WINDOW old. Otherwise the two are two calls: one talkgroup may be on two
+// channels at once, and a call that went to whichever was granted last would leave voice behind on the
+// other. A duplicate assignment, which tells latecomers of a call that is on, moves nothing. The rule
+// is sdrtrunk's (GPL-3, Copyright Dennis Sheirer; NXDNTrafficChannelManager.java).
 //
 // Transmissions. A call is a series of transmissions (1-A 4.3.2, 1-B 4.1.3): a header frame (the
 // non-superframe SACCH with two FACCH1s, carrying VCALL), superframes of voice whose SACCHs together
@@ -102,6 +109,7 @@ struct entry {
   bool started_reported;      // START sent
   bool grant_refresh;         // a grant named it since the last report
   bool moved;
+  bool heard;                 // a frame has come on its channel
   bool talker_changed;
   uint16_t prev_source;
   bool new_talker;
@@ -593,6 +601,17 @@ static void set_talker(struct entry *en,uint16_t source,bool new_talker){
 }
 
 // A voice or data grant, from the control channel or repeated on a traffic channel
+// Does this grant, for a channel with no call, move the call 'o' there? (See "Moves")
+static bool moves(struct entry const *o,struct nxdn_msg const *m,enum nxdn_trunk_call_type type,bool data,int64_t now){
+  struct nxdn_call const * const call = &m->call;
+  return o->used && o->c.chan.valid && !same_chan(o->c.chan,m->channel)
+    && m->type != NXDN_MSG_VCALL_ASSGN_DUP && m->type != NXDN_MSG_DCALL_ASSGN_DUP
+    && o->c.type == type && o->data == data && o->c.destination == call->destination
+    && call->has_source && o->c.grant_source == call->source
+    && !o->heard && o->c.last_grant != FAR_PAST
+    && o->c.last_grant - o->c.started <= NXDN_TRUNK_MOVE_SPAN && now - o->c.last_grant <= NXDN_TRUNK_MOVE_WINDOW;
+}
+
 static void grant(struct nxdn_trunk *t,struct nxdn_msg const *m,bool data,int64_t now){
   struct nxdn_call const *call = &m->call;
   if(!call->valid)
@@ -624,16 +643,10 @@ static void grant(struct nxdn_trunk *t,struct nxdn_msg const *m,bool data,int64_
     }
   }
   if(en == NULL){
-    // the same call granted on another channel moments after its last frame or grant: moved
+    // the same call granted on another channel first: moved
     for(int i=0; i < NXDN_TRUNK_MAX_CALLS; i++){
       struct entry *o = &t->calls[i];
-      if(!o->used || !o->c.chan.valid || same_chan(o->c.chan,m->channel) || o->c.type != type || o->data != data
-	 || o->c.destination != call->destination)
-	continue;
-      int64_t last = o->c.last_activity;
-      if(o->c.last_grant != FAR_PAST && o->c.last_grant > last)
-	last = o->c.last_grant;
-      if(now - last > NXDN_TRUNK_MOVE_WINDOW)
+      if(!moves(o,m,type,data,now))
 	continue;
       en = o;
       en->c.chan = m->channel;
@@ -642,10 +655,7 @@ static void grant(struct nxdn_trunk *t,struct nxdn_msg const *m,bool data,int64_
       en->have_number = false;
       begin_transmission(en,now);
       end_transmission(en);
-      if(call->has_source){
-	en->c.grant_source = call->source;
-	set_talker(en,call->source,false);
-      }
+      set_talker(en,call->source,false);
       break;
     }
   }
@@ -1063,6 +1073,7 @@ int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_f
     alias_frame(t,en,f);
     en->c.last_activity = now;
     en->last_frame = now;
+    en->heard = true;
     en->have_number = true;
     en->last_number = f->number;
     if(voice)

@@ -11,6 +11,9 @@ version 1.0 these may change from one version to the next.
   SSRC of the speech streams that take the channel's.
 - *p25d*: a call may be logged **not followed: radiod's channels not known yet** in the first second. **that
   SSRC is another channel; not asking for it again** is no longer logged: another SSRC is used.
+- *nxdnd*: a call granted on a second channel is logged as moved there (**CALL_UPDATE** ... **moved**) only when
+  nothing had been heard of it and its grants had only just begun. Otherwise it is another call, with a
+  **CALL_START** of its own.
 - *nxdnd*: **can't follow calls on ... MHz** no longer mentions the SSRC, for the same reason.
 - *p25d*, *dmrd* and *nxdnd* can ask *radiod* for all of their channels, listed in a file (**-f**), instead of
   finding them in *radiod*'s configuration. *p25d*: a NAC the file doesn't allow on a channel is logged as **not

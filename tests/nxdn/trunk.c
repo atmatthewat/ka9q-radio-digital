@@ -617,6 +617,101 @@ static void ends_and_moves(void){
   delete_nxdn_trunk(t);
 }
 
+// What moves a call to another channel, and what doesn't: only a grant changed before anything was heard. After
+// sdrtrunk (GPL-3, Copyright Dennis Sheirer), NXDNTrafficChannelManager.java and its tests
+static void moves(void){
+  printf("moves\n");
+  struct nxdn_trunk *t = make(NULL);
+  site(t,0);
+  struct nxdn_msg const a = vgrant(55,201,false,677);
+  struct nxdn_msg b = vgrant(55,201,false,678);
+  nxdn_trunk_control(t,&a,0);
+  // a duplicate assignment tells latecomers of a call: it moves none
+  b.type = NXDN_MSG_VCALL_ASSGN_DUP;
+  clear_events();
+  nxdn_trunk_control(t,&b,200 * MS);
+  struct nxdn_trunk_call calls[4];
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && last(NXDN_TRUNK_CALL_UPDATE) == NULL && nxdn_trunk_calls(t,calls,4) == 2,
+	"a duplicate assignment on another channel: a call of its own, the first stays");
+  nxdn_trunk_tick(t,20 * S);
+  // nor does another radio's grant
+  nxdn_trunk_control(t,&a,30 * S);
+  struct nxdn_msg const other = vgrant(56,201,false,678);
+  clear_events();
+  nxdn_trunk_control(t,&other,30 * S + 200 * MS);
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && nxdn_trunk_calls(t,calls,4) == 2,"another radio's grant for the group: another call");
+  nxdn_trunk_tick(t,50 * S);
+  // nor one for a call that has been granted for some time
+  b.type = NXDN_MSG_VCALL_ASSGN;
+  for(int i=0; i <= 8; i++)
+    nxdn_trunk_control(t,&a,60 * S + i * 250 * MS);
+  clear_events();
+  nxdn_trunk_control(t,&b,62 * S + 200 * MS);
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && nxdn_trunk_calls(t,calls,4) == 2,"a call granted for 2 s, then on another channel: another call");
+  nxdn_trunk_tick(t,80 * S);
+  // One talkgroup on two channels at once, both heard and both granted again and again: two calls, each on its own
+  nxdn_trunk_control(t,&a,90 * S);
+  struct nxdn_msg const va = vcall_msg(55,201,NXDN_CIPHER_NONE,0),vb = vcall_msg(55,201,NXDN_CIPHER_NONE,0);
+  header(t,851012500,&va,90 * S + 100 * MS);
+  nxdn_trunk_control(t,&b,90 * S + 200 * MS);
+  header(t,851512500,&vb,90 * S + 300 * MS);
+  clear_events();
+  for(int i=2; i <= 20; i++){
+    int64_t const now = 90 * S + i * 250 * MS;
+    nxdn_trunk_control(t,i % 2 ? &a : &b,now);
+    frame(t,851012500,NXDN_KIND_SACCH_SUPERFRAME,true,NULL,NULL,now + 40 * MS);
+    frame(t,851512500,NXDN_KIND_SACCH_SUPERFRAME,true,NULL,NULL,now + 80 * MS);
+  }
+  bool moved = false;
+  for(int i=0; i < nevents; i++)
+    moved |= (events[i].flags & NXDN_TRUNK_F_MOVED) != 0;
+  CHECK(!moved && count(NXDN_TRUNK_CALL_START) == 0 && count(NXDN_TRUNK_CALL_END) == 0 && nxdn_trunk_calls(t,calls,4) == 2,
+	"one talkgroup on two channels, both heard: two calls, neither moved (%d starts, %d ends)",count(NXDN_TRUNK_CALL_START),count(NXDN_TRUNK_CALL_END));
+  delete_nxdn_trunk(t);
+}
+
+// A conversation: the control channel goes on repeating the grant, or a duplicate of it, naming the radio that began
+// it, while the traffic channel carries each talker and repeats TX_REL between them. From sdrtrunk's tests,
+// after a 4800 bps site in Australia (its issue 2989)
+static void conversation(void){
+  printf("conversation\n");
+  struct nxdn_trunk_config c;
+  memset(&c,0,sizeof c);
+  c.ran = -1;
+  c.follow_encrypted = true;
+  struct nxdn_trunk *t = make(&c);
+  site(t,0);
+  struct nxdn_msg const g = vgrant(1143,102,false,677);
+  struct nxdn_msg dup = g;
+  dup.type = NXDN_MSG_VCALL_ASSGN_DUP;
+  struct nxdn_msg const v1 = vcall_msg(1143,102,NXDN_CIPHER_SCRAMBLE,3),v2 = vcall_msg(1596,102,NXDN_CIPHER_SCRAMBLE,3);
+  struct nxdn_msg const rel1 = simple(NXDN_MSG_TX_REL,1143,102);
+  clear_events();
+  nxdn_trunk_control(t,&g,0);
+  int64_t now = 100 * MS;
+  header(t,851012500,&v1,now);
+  for(; now <= 3000 * MS; now += 240 * MS){
+    frame(t,851012500,NXDN_KIND_SACCH_SUPERFRAME,true,&v1,NULL,now);
+    nxdn_trunk_control(t,&g,now + 80 * MS);
+  }
+  for(; now <= 9000 * MS; now += 240 * MS){ // hang time
+    frame(t,851012500,NXDN_KIND_SACCH_SINGLE,false,&rel1,&rel1,now);
+    nxdn_trunk_control(t,&dup,now + 80 * MS);
+  }
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && count(NXDN_TRUNK_CALL_END) == 0 && count(NXDN_TRUNK_CALL_TALKER) == 0,
+	"6 s of hang time, the grant and its duplicates repeated: still the one call");
+  header(t,851012500,&v2,now);
+  for(; now <= 12000 * MS; now += 240 * MS){
+    frame(t,851012500,NXDN_KIND_SACCH_SUPERFRAME,true,&v2,NULL,now);
+    nxdn_trunk_control(t,&g,now + 80 * MS);
+  }
+  struct nxdn_trunk_call calls[2];
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && count(NXDN_TRUNK_CALL_TALKER) == 1 && last(NXDN_TRUNK_CALL_TALKER)->source == 1596
+	&& nxdn_trunk_calls(t,calls,2) == 1 && calls[0].source == 1596 && calls[0].encrypted,
+	"1596 answers while the grant still names 1143: one change of talker, none back; still encrypted");
+  delete_nxdn_trunk(t);
+}
+
 static void policy(void){
   printf("policy\n");
   uint16_t const allow[] = { 200, 201 }, deny[] = { 201 };
@@ -845,6 +940,8 @@ int main(int argc,char **argv){
   transmissions();
   identity();
   ends_and_moves();
+  moves();
+  conversation();
   policy();
   site_and_control();
   aliases();
