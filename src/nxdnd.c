@@ -31,6 +31,7 @@
 #include "config.h"
 #include "defaults.h"
 #include "chanctl.h"
+#include "chanfile.h"
 #include "iqinput.h"
 #include "version.h"
 #include "p25audio.h"
@@ -235,6 +236,9 @@ static char const *Name = "nxdnd";    // Service name it is advertised under
 static int Mcast_ttl = DEFAULT_TTL;   // of the voice output
 static int IP_tos = DEFAULT_IP_TOS;
 static char const *Sites_file;        // -f
+static struct chanfile *Channels;     // those the file asks radiod for; NULL: none
+// The forms for 9600 and 4800 bps: filter_edge()'s
+static struct chanfile_form const Forms[] = { { 19200, 6250 }, { 9600, 4500 }, { 0, 0 } };
 static int Ran = -1;                  // -a: RAN of channels no site lists, -1 any (or the site's, once heard)
 static bool Follow = true;            // Ask radiod for the traffic channels of granted calls
 static bool Follow_encrypted;         // Including encrypted calls (logged, never heard)
@@ -274,7 +278,7 @@ static int64_t signal_time(struct decoder const *dp,double seconds);
 static void log_message(struct decoder *dp,char const *where,struct nxdn_msg const *m,int64_t when);
 static void decoder_event(struct decoder const *dp,int64_t when,char const *fmt,...) __attribute__((format(printf,3,4)));
 
-static void load_sites(char const *file);
+static void load_sites(char const *file,dictionary const *table);
 static struct site *new_site(struct nxdn_trunk_config const *config);
 static struct site *own_site(struct decoder *dp);
 static void find_home(struct decoder *dp);
@@ -299,6 +303,7 @@ static struct option Options[] = {
   {"ran", required_argument, NULL, 'a'},
   {"encrypted", no_argument, NULL, 'e'},
   {"sites", required_argument, NULL, 'f'},
+  {"config", required_argument, NULL, 'f'},
   {"talkgroups", required_argument, NULL, 'g'},
   {"hangtime", required_argument, NULL, 'H'},
   {"input", required_argument, NULL, 'I'},
@@ -321,7 +326,7 @@ static struct option Options[] = {
 static char const Optstring[] = "a:A:ef:g:H:I:l:m:nN:o:p:R:S:t:T:u:vVx:";
 
 static void usage(void){
-  fprintf(stderr,"Usage: %s [-v|--verbose] [-V|--version] [-l|--locale locale] [-A|--iface interface] [-o|--source <source-name-or-address>] [-S|--ssrc ssrc] [-t|--timeout seconds] [-u|--update seconds] [-f|--sites sites_file] [-a|--ran ran] [-R|--pcm-out audio_mcast_address] [-N|--name service_name] [-T|--ttl ttl] [-p|--tos tos] [-n|--no-follow] [-g|--talkgroups list] [-x|--exclude list] [-m|--max-calls n] [-H|--hangtime seconds] [-e|--encrypted] [-I|--input] iq_mcast_address [iq_mcast_address ...]\n",App_path);
+  fprintf(stderr,"Usage: %s [-v|--verbose] [-V|--version] [-l|--locale locale] [-A|--iface interface] [-o|--source <source-name-or-address>] [-S|--ssrc ssrc] [-t|--timeout seconds] [-u|--update seconds] [-f|--config file] [-a|--ran ran] [-R|--pcm-out audio_mcast_address] [-N|--name service_name] [-T|--ttl ttl] [-p|--tos tos] [-n|--no-follow] [-g|--talkgroups list] [-x|--exclude list] [-m|--max-calls n] [-H|--hangtime seconds] [-e|--encrypted] [-I|--input] iq_mcast_address [iq_mcast_address ...]\n",App_path);
 }
 
 int main(int argc,char *argv[]){
@@ -436,6 +441,16 @@ int main(int argc,char *argv[]){
     if(iq_add_input(argv[i]) != 0)
       break;
   }
+  if(Sites_file != NULL){
+    dictionary * const table = iniparser_load(Sites_file);
+    if(table == NULL){
+      fprintf(stderr,"Can't load sites file %s\n",Sites_file);
+      exit(EX_NOINPUT);
+    }
+    load_sites(Sites_file,table); // exits if there is anything wrong with it
+    Channels = chanfile_load(Sites_file,table,Forms); // NULL if it asks for none
+    iniparser_freedict(table);
+  }
   if(Iq_input.ninputs == 0){
     fprintf(stderr,"Specify at least one I/Q multicast group\n");
     usage();
@@ -448,9 +463,6 @@ int main(int argc,char *argv[]){
   }
   if(p25_vocoder_name(P25_CODEC_AMBE2) == NULL)
     fprintf(stderr,"%s: built without a vocoder: no voice output\n",App_path);
-  if(Sites_file != NULL)
-    load_sites(Sites_file); // exits if it can't be read
-
   Iq_input.decode = decode_task;
   Iq_input.scan_interval = BILLION / 4; // to see a followed channel go
   Iq_input.status = observe_radio;
@@ -463,8 +475,14 @@ int main(int argc,char *argv[]){
       fprintf(stderr,"%s: voice to %s (%s)\n",App_path,Output,p25_vocoder_name(P25_CODEC_AMBE2));
   }
   iq_catch_signals();
+  if(Channels != NULL){
+    chanfile_start(Channels,Ctl_ttl);
+    while(Nradios < MAX_RADIOS && chanfile_radio(Channels,Nradios,&Radios[Nradios].control,&Radios[Nradios].ctl,&Radios[Nradios].format))
+      Radios[Nradios++].have_format = true; // follow in the form of the file's channels
+  }
   iq_input_loop(); // Returns on a signal
   iq_close_sessions("shutdown");
+  chanfile_stop(Channels);
 
   // Every decode thread has stopped, and each site let its channels go with the last of its own.
   // chanctl_destroy() releases any that are left
@@ -945,16 +963,13 @@ static double site_frequency(char const *file,dictionary const *table,char const
 
 // The sites file: one section per site, its frequencies and, in the same order, their channel numbers.
 // Before any thread is started
-static void load_sites(char const *file){
-  dictionary * const table = iniparser_load(file);
-  if(table == NULL){
-    fprintf(stderr,"Can't load sites file %s\n",file);
-    exit(EX_NOINPUT);
-  }
+static void load_sites(char const *file,dictionary const *table){
   int const nsect = iniparser_getnsec(table);
   for(int sect=0; sect < nsect; sect++){
     char const * const name = iniparser_getsecname(table,sect);
-    config_validate_section(stderr,table,name,Site_keys,NULL);
+    if(chanfile_global(name))
+      continue; // the radiod, and what the channels asked of it have in common: chanfile.c
+    config_validate_section(stderr,table,name,Site_keys,Chanfile_keys);
     char const * const freqs = config_getstring(table,name,"freq",NULL);
     if(freqs == NULL){
       fprintf(stderr,"%s [%s]: no freq: skipped\n",file,name);
@@ -1020,7 +1035,6 @@ static void load_sites(char const *file){
     if(Verbose)
       fprintf(stderr,"site %s: %d channels\n",site->name,site->nchannels);
   }
-  iniparser_freedict(table);
 }
 
 // A site for a channel that belongs to no other: the one it had before, if it has been here. Sites_mutex held

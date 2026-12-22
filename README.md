@@ -92,9 +92,45 @@ own). With ka9q-radio's `pkg-config` file the directories are the ones ka9q-radi
 ## Quick start
 
 Each decoder wants complex baseband from *radiod* at 19.2 kHz (9.6 kHz for 4800 bps NXDN), with the AGC off
-and a fixed gain, on a multicast group of its own. For a trunked system configure only the control
-channel; the decoder asks *radiod* for the voice channels. Complete examples are in
-`config/examples/fragments/`.
+and a fixed gain, on a multicast group of its own. For a trunked system only the control channel has to be
+set up; the decoder asks *radiod* for the voice channels. There are two ways to set the channels up:
+
+### With a file of the decoder's own
+
+The decoder asks *radiod* for the channels a file lists, keeps them while it runs and releases them when it
+stops. All *radiod* needs is a group and a TTL for channels made on request, in its `[global]` section, if they
+are not there already:
+
+    [global]
+    status = airspy.local
+    data = p25-iq.local
+    ttl = 0
+
+and the file, say `/etc/radio/p25d.conf`, names that *radiod* and the channels:
+
+    [global]
+    radio = airspy.local
+    data = p25-iq.local
+
+    [County]
+    freq = "857m98125"
+
+    [Fire dispatch]
+    freq = 154m250
+    nac = 293
+
+Then decode them and send the speech of clear calls to `p25-pcm.local`:
+
+    p25d -f /etc/radio/p25d.conf -R p25-pcm.local
+
+*dmrd* and *nxdnd* take the same file with `-f`; theirs can also describe trunked sites. Examples:
+`config/examples/p25d.conf`, `dmrd-sites.conf` and `nxdnd-sites.conf`. The front end must cover all of the
+channels at once. Channels *radiod* has already, yours or another program's, are never changed.
+
+### In *radiod*'s configuration
+
+Or give *radiod* the channels itself, in a section of its configuration, and the decoder just the group.
+Complete examples are in `config/examples/fragments/`.
 
 **P25.** A *radiod* section:
 

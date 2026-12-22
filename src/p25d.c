@@ -30,7 +30,9 @@
 #include "radio.h"
 #include "timing.h"
 #include "defaults.h"
+#include "config.h"
 #include "chanctl.h"
+#include "chanfile.h"
 #include "iqinput.h"
 #include "version.h"
 #include "p25p1.h"
@@ -187,6 +189,8 @@ struct decoder {
   struct p25p1 *p25;
   struct p25p2 *p2;        // Phase 2: its receiver, its two timeslots
   struct p2slot slot[2];
+  uint16_t const *nacs;    // the NACs this channel may carry (--nac, or its own in the file); none: any
+  int nnacs;
   bool choosing;           // rx not known yet: both receivers run, the first to decode stays
   bool lcch[2];            // Phase 2 control channel: timeslots its LCCH has been heard on
   struct p25_mac_frag lcch_frag; // and a multi-fragment message being put together from it
@@ -350,6 +354,14 @@ static int Nallow,Ndeny;
 #define MAX_NACS 16
 static uint16_t Nacs[MAX_NACS];
 static int Nnacs;
+static char const *Config_file;       // -f
+static struct chanfile *Channels;     // the channels it asks radiod for; NULL: none
+static struct {
+  double frequency;
+  uint16_t nacs[MAX_NACS];
+  int nnacs;
+} *Channel_nacs;                      // those with a "nac =" in the file, in place of --nac's
+static int Nchannel_nacs;
 
 // Tuning constants
 // A voice channel asked for goes away this long after the last request or refresh, so one a lost
@@ -439,7 +451,9 @@ static void conv_end(struct decoder *dp,uint64_t sample,char const *how,bool ter
 static void block_done(struct decoder *dp,int count);
 static int parse_talkgroups(uint16_t *list,int n,char const *arg);
 static int parse_nacs(uint16_t *list,int n,char const *arg);
-static bool nac_wanted(uint16_t nac);
+static bool nac_wanted(struct decoder const *dp,uint16_t nac);
+static void find_nacs(struct decoder *dp);
+static void load_config(char const *file);
 static void p2_burst(void *arg,struct p25p2_burst const *burst);
 static void p2_block(struct decoder *dp);
 static void choose(struct decoder *dp,enum receiver rx);
@@ -448,6 +462,7 @@ static void p2_status_line(struct decoder const *dp);
 static struct option Options[] = {
   {"iface", required_argument, NULL, 'A'},
   {"input", required_argument, NULL, 'I'},
+  {"config", required_argument, NULL, 'f'},
   {"encrypted", no_argument, NULL, 'e'},
   {"frames-encrypted", no_argument, NULL, 'E'},
   {"frames-out", required_argument, NULL, 'F'},
@@ -470,10 +485,10 @@ static struct option Options[] = {
   {"version", no_argument, NULL, 'V'},
   {NULL, 0, NULL, 0},
 };
-static char const Optstring[] = "a:A:eEF:g:H:I:l:m:nN:o:p:R:S:t:T:u:vVx:";
+static char const Optstring[] = "a:A:eEf:F:g:H:I:l:m:nN:o:p:R:S:t:T:u:vVx:";
 
 static void usage(void){
-  fprintf(stderr,"Usage: %s [-v|--verbose] [-V|--version] [-l|--locale locale] [-A|--iface interface] [-o|--source <source-name-or-address>] [-S|--ssrc ssrc] [-t|--timeout seconds] [-u|--update seconds] [-R|--pcm-out audio_mcast_address] [-F|--frames-out frames_mcast_address] [-E|--frames-encrypted] [-N|--name service_name] [-T|--ttl ttl] [-p|--tos tos] [-n|--no-follow] [-g|--talkgroups list] [-x|--exclude list] [-a|--nac nac[,nac...]] [-m|--max-calls n] [-H|--hangtime seconds] [-e|--encrypted] [-I|--input] iq_mcast_address [iq_mcast_address ...]\n",App_path);
+  fprintf(stderr,"Usage: %s [-v|--verbose] [-V|--version] [-l|--locale locale] [-A|--iface interface] [-o|--source <source-name-or-address>] [-S|--ssrc ssrc] [-t|--timeout seconds] [-u|--update seconds] [-R|--pcm-out audio_mcast_address] [-F|--frames-out frames_mcast_address] [-E|--frames-encrypted] [-N|--name service_name] [-T|--ttl ttl] [-p|--tos tos] [-f|--config file] [-n|--no-follow] [-g|--talkgroups list] [-x|--exclude list] [-a|--nac nac[,nac...]] [-m|--max-calls n] [-H|--hangtime seconds] [-e|--encrypted] [-I|--input] iq_mcast_address [iq_mcast_address ...]\n",App_path);
 }
 
 int main(int argc,char *argv[]){
@@ -496,6 +511,9 @@ int main(int argc,char *argv[]){
       break;
     case 'E':
       Frames_encrypted = true;
+      break;
+    case 'f':
+      Config_file = optarg;
       break;
     case 'F':
       Frames_output = optarg;
@@ -583,6 +601,8 @@ int main(int argc,char *argv[]){
     if(iq_add_input(argv[i]) != 0)
       break;
   }
+  if(Config_file != NULL)
+    load_config(Config_file); // exits if there is anything wrong with it
   if(Iq_input.ninputs == 0){
     fprintf(stderr,"Specify at least one I/Q multicast group\n");
     usage();
@@ -599,7 +619,7 @@ int main(int argc,char *argv[]){
   if(Frames_encrypted && Frames_output == NULL)
     fprintf(stderr,"%s: --frames-encrypted has no effect without --frames-out\n",App_path);
   Iq_input.decode = decode_task;
-  if(Follow)
+  if(Follow || Channels != NULL)
     Iq_input.status = observe_status;
   iq_open();
   if(Output != NULL && p25_vocoder_name(P25_CODEC_IMBE) != NULL){
@@ -618,6 +638,12 @@ int main(int argc,char *argv[]){
       fprintf(stderr,"%s: vocoder frames to %s%s\n",App_path,Frames_output,Frames_encrypted ? ", encrypted ones too" : "");
   }
   iq_catch_signals();
+  if(Channels != NULL){
+    chanfile_start(Channels,Ctl_ttl);
+    struct chanctl_format format; // a call's channel takes its control channel's
+    while(Nradios < MAX_RADIOS && chanfile_radio(Channels,Nradios,&Radio_addr[Nradios],&Radios[Nradios],&format))
+      Nradios++;
+  }
   iq_input_loop(); // Returns on a signal
   cleanup();
   p25_audio_close(Audio_group);
@@ -629,6 +655,8 @@ int main(int argc,char *argv[]){
 
 static void cleanup(void){
   iq_close_sessions("shutdown");
+  chanfile_stop(Channels);
+  Channels = NULL;
   // Every decode thread has stopped, and each control channel's has let its calls' channels go.
   // chanctl_destroy() releases any that are left
   pthread_mutex_lock(&Ctl_mutex);
@@ -680,6 +708,7 @@ static void *decode_task(void *arg){
     if(!streams){
       // Here, not before the first block, so that an event line it writes has the frequency
       set_audio(&dec,false);
+      find_nacs(&dec);
       streams = true;
     }
     bool const moved = dec.voice && voice_moved(&dec);
@@ -745,8 +774,8 @@ static void *decode_task(void *arg){
 	  // frame sync: it comes before the loops have pulled in from the noise
 	  if(dec.voice)
 	    p25p1_seed_nac(dec.p25,dec.voice_nac);
-	  else if(Nnacs == 1 && Nacs[0] != 0xf7e && Nacs[0] != 0xf7f)
-	    p25p1_seed_nac(dec.p25,Nacs[0]); // --nac: the only one this channel may carry
+	  else if(dec.nnacs == 1 && dec.nacs[0] != 0xf7e && dec.nacs[0] != 0xf7f)
+	    p25p1_seed_nac(dec.p25,dec.nacs[0]); // the only one this channel may carry
 	}
       }
       p25_bandplan_init(&dec.plan);
@@ -848,10 +877,10 @@ static bool lc_seen(struct decoder *dp,uint64_t sample,uint8_t const lc[9]){
 static void decoder_frame(void *arg,struct p25_frame const *frame){
   struct decoder * const dp = (struct decoder *)arg;
   uint64_t const sample = dp->block_start; // to the block; a block is one RTP packet
-  if(!nac_wanted(frame->nac)){
-    // Not one of --nac: as a radio's NAC squelch, nothing of it is used (nor does it choose the receiver)
+  if(!nac_wanted(dp,frame->nac)){
+    // Not one of --nac, or of the file's: as a radio's NAC squelch, nothing of it is used (nor does it choose the receiver)
     if(Verbose && dp->nac_said != frame->nac + 1)
-      decoder_event(dp,sample,"NAC %03x not one of --nac: its data units are dropped",frame->nac);
+      decoder_event(dp,sample,"NAC %03x not one of %s: its data units are dropped",frame->nac,dp->nacs == Nacs ? "--nac" : "this channel's");
     dp->nac_said = frame->nac + 1;
     return;
   }
@@ -2484,9 +2513,9 @@ static void mac_to_trunk(struct p25_trunk *t,struct p25_mac_struct const *ms,uin
 // each PDU's color code is taken, as before
 static int const Cc_established = 3;
 static void p2_control(struct decoder *dp,int ts,uint64_t sample,struct p25_mac_pdu const *pdu){
-  if(pdu->type == P25_MAC_SIGNAL && pdu->lcch_nac != 0 && !nac_wanted(pdu->lcch_nac)){
+  if(pdu->type == P25_MAC_SIGNAL && pdu->lcch_nac != 0 && !nac_wanted(dp,pdu->lcch_nac)){
     if(Verbose && dp->nac_said != pdu->lcch_nac + 1)
-      decoder_event(dp,sample,"NAC %03x not one of --nac: its LCCH is dropped",pdu->lcch_nac);
+      decoder_event(dp,sample,"NAC %03x not one of %s: its LCCH is dropped",pdu->lcch_nac,dp->nacs == Nacs ? "--nac" : "this channel's");
     dp->nac_said = pdu->lcch_nac + 1;
     return;
   }
@@ -3083,13 +3112,75 @@ static int parse_nacs(uint16_t *list,int n,char const *arg){
   exit(EX_USAGE);
 }
 
-static bool nac_wanted(uint16_t nac){
-  if(Nnacs == 0)
+static bool nac_wanted(struct decoder const *dp,uint16_t nac){
+  if(dp->nnacs == 0)
     return true;
-  for(int i=0; i < Nnacs; i++)
-    if(Nacs[i] == nac || Nacs[i] == 0xf7e || Nacs[i] == 0xf7f)
+  for(int i=0; i < dp->nnacs; i++)
+    if(dp->nacs[i] == nac || dp->nacs[i] == 0xf7e || dp->nacs[i] == 0xf7f)
       return true;
   return false;
+}
+
+// Which NACs the channel may carry: the file's for its frequency, else the command line's
+static void find_nacs(struct decoder *dp){
+  dp->nacs = Nacs;
+  dp->nnacs = Nnacs;
+  for(int i=0; i < Nchannel_nacs; i++){
+    if(fabs(Channel_nacs[i].frequency - dp->frequency) < 1){
+      dp->nacs = Channel_nacs[i].nacs;
+      dp->nnacs = Channel_nacs[i].nnacs;
+      return;
+    }
+  }
+}
+
+// The configuration file (-f): the radiod to ask and the channels to ask it for (chanfile.c), and each section's
+// "nac =", which its frequencies may carry. Before any thread is started
+static void load_config(char const *file){
+  dictionary * const table = iniparser_load(file);
+  if(table == NULL){
+    fprintf(stderr,"Can't load configuration file %s\n",file);
+    exit(EX_NOINPUT);
+  }
+  static char const *Keys[] = { "nac", NULL };
+  int const nsect = iniparser_getnsec(table);
+  for(int sect=0; sect < nsect; sect++){
+    char const * const name = iniparser_getsecname(table,sect);
+    if(chanfile_global(name))
+      continue;
+    config_validate_section(stderr,table,name,Keys,Chanfile_keys);
+    char const * const freqs = config_getstring(table,name,"freq",NULL);
+    if(freqs == NULL){
+      fprintf(stderr,"%s [%s]: no freq: skipped\n",file,name);
+      continue;
+    }
+    char const * const nac = config_getstring(table,name,"nac",NULL);
+    if(nac == NULL)
+      continue;
+    char *fbuf = strdup(freqs),*nbuf = strdup(nac),*save = NULL;
+    assert(fbuf != NULL && nbuf != NULL);
+    uint16_t nacs[MAX_NACS];
+    int n = 0;
+    for(char const *s = strtok_r(nbuf," \t,\"",&save); s != NULL; s = strtok_r(NULL," \t,\"",&save))
+      n = parse_nacs(nacs,n,s); // exits if it can't be read
+    for(char const *f = strtok_r(fbuf," \t,\"",&save); f != NULL; f = strtok_r(NULL," \t,\"",&save)){
+      Channel_nacs = realloc(Channel_nacs,(size_t)(Nchannel_nacs + 1) * sizeof *Channel_nacs);
+      assert(Channel_nacs != NULL);
+      Channel_nacs[Nchannel_nacs].frequency = parse_frequency(f,false); // chanfile_load() says if it is bad
+      memcpy(Channel_nacs[Nchannel_nacs].nacs,nacs,sizeof nacs);
+      Channel_nacs[Nchannel_nacs++].nnacs = n;
+    }
+    FREE(fbuf);
+    FREE(nbuf);
+  }
+  // Four samples a symbol: 4800 baud and +/-5 kHz for Phase 1, 6000 and the whole channel for Phase 2
+  static struct chanfile_form const forms[] = { { 4 * P25_SYMRATE, 5000 }, { 4 * P25P2_SYMRATE, 6250 }, { 0, 0 } };
+  Channels = chanfile_load(file,table,forms);
+  if(Channels == NULL){
+    fprintf(stderr,"%s: no \"radio =\" says which radiod to ask for its channels\n",file);
+    exit(EX_CONFIG);
+  }
+  iniparser_freedict(table);
 }
 
 // A line for a site, from wherever it is acted on

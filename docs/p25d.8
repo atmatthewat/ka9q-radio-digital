@@ -5,7 +5,7 @@
 p25d \- decode APCO Project 25 (P25) channels from radiod and follow trunked calls
 .SH SYNOPSIS
 .B p25d
-.RI "[options] [-I input ...] [-R output] [-F frames] [input ...]"
+.RI "[options] [-I input ...] [-f file] [-R output] [-F frames] [input ...]"
 .SH DESCRIPTION
 p25d listens to one or more multicast groups carrying complex baseband (I/Q)
 channels from radiod and decodes every P25 channel on them, each in its own
@@ -54,6 +54,9 @@ Multicast TTL of the voice and frame output. Default 0: this host only.
 .B "\-p tos, \-\-tos tos"
 IP type of service of the voice and frame output. Default 184 (expedited
 forwarding).
+.TP
+.B "\-f file, \-\-config file"
+Ask radiod for the channels this file lists. See CONFIGURATION FILE.
 .TP
 .B "\-n, \-\-no\-follow"
 Do not follow calls; decode only the channels already there.
@@ -197,6 +200,38 @@ configure it. A call granted on the old control channel's frequency before the
 move loses its first voice units until the move. A later version is to ask
 radiod for the announced secondary control channels when the control channel
 goes silent, so that only one need be configured.
+.SH CONFIGURATION FILE
+With \-f file, p25d asks radiod for the channels the file lists itself, and radiod's own
+configuration needs only "data =" and "ttl =" in its [global] section. The file
+is in radiod's style: sections of key = value.
+.PP
+.nf
+[global]
+radio = airspy.local
+data = p25\-iq.local
+
+[County]
+freq = "851m0125 851m2625"
+
+[Fire dispatch]
+freq = 154m250
+nac = 293
+.fi
+.PP
+radio is radiod's status group (the "status =" of its [global] section); data is
+the group the channels go to, which p25d listens to without being told on the
+command line (default: the one group given there). samprate, low, high, encoding
+and gain are as in radiod's configuration (defaults 19200, \-5k, +5k,
+or \-6250 and +6250 at 24000, f32le, 60). All of these may be in [global] or
+in a section of its own channels. freq lists a section's
+frequencies, which are all asked for unless request names some of them, or is
+"no". nac gives the NACs a section's channels may carry, in hex, in place of \-a's.
+See examples/p25d.conf in ka9q\-radio's shared data folder
+(/usr/local/share/ka9q\-radio by default).
+.PP
+A frequency radiod already sends to the same group is used as it is and never
+changed or released. The others are kept alive while p25d runs, asked for
+again after radiod restarts, and released when p25d stops.
 .SH INPUT AND OUTPUT
 Decoded events go to standard output, one line each, starting with the time of
 the signal, the SSRC and the channel frequency; errors and startup messages go

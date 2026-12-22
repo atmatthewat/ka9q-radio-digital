@@ -12,5 +12,8 @@ version 1.0 these may change from one version to the next.
 - *p25d*: a call may be logged **not followed: radiod's channels not known yet** in the first second. **that
   SSRC is another channel; not asking for it again** is no longer logged: another SSRC is used.
 - *nxdnd*: **can't follow calls on ... MHz** no longer mentions the SSRC, for the same reason.
+- *p25d*, *dmrd* and *nxdnd* can ask *radiod* for all of their channels, listed in a file (**-f**), instead of
+  finding them in *radiod*'s configuration. *p25d*: a NAC the file doesn't allow on a channel is logged as **not
+  one of this channel's** (**not one of --nac** is as before).
 - First public version: *p25d*, *dmrd* and *nxdnd*, moved here from ka9q-radio.
 - The vocoder frame stream uses RTP payload type 97 and ka9q-radio encoding number 12.

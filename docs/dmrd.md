@@ -30,6 +30,23 @@ Each frequency becomes a separate channel with its own SSRC (the frequency in kH
 
 As for *p25d*, the *iq* preset's AGC is turned off and a fixed gain used: *dmrd* sets its own level, and with 32-bit floats there is no clipping. **s16be**, **s16le**, **f32le** and **f32be** are accepted.
 
+**Or let *dmrd* ask for its channels.** With a [global] section that names a *radiod*, the sites file (**-f**, see **Sites**) also says which channels to ask it for, and *radiod*'s configuration needs nothing for DMR but **data =** and **ttl =** in its own [global] section:
+```
+[global]
+radio = airspy.local
+data = dmr-iq.local
+
+[SCMTD 1]
+site = 1
+type = capacity_plus
+freq = "453m4250 460m1375"
+lcn = "1 2"
+
+[Security]
+freq = 461m5
+```
+**radio** is *radiod*'s status group, the **status =** of its [global] section, and **data** the group the channels go to, which *dmrd* then listens to without its being on the command line. Every frequency listed is asked for, in the form above, unless the section has **request**: a list of some of them, or **no**. That is for a large trunked site, whose other repeaters *dmrd* asks for as calls are announced there. A repeater of its own needs only **freq**. The file's other keys, and what happens when *radiod* already has a channel or restarts, are as for *p25d*: see **Or let *p25d* ask for its channels** in *p25d.md*. A sites file without **radio** asks for nothing, as before.
+
 **Front end gain.** A DMR repeater's signal is often strong and the band busy; overload shows up as a channel that has signal and no syncs. On an Airspy R2 the software AGC's top step (linearity 21) was enough to lose every burst of a nearby Capacity Plus system, which decoded cleanly at steps 14 to 17. Fix the gain with **gainstep =** and lower **agc-low-threshold** so the AGC does not climb back:
 ```
 [airspy]

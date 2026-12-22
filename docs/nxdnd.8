@@ -46,9 +46,10 @@ Multicast TTL of the voice output. Default 0: this host only.
 .B "\-p tos, \-\-tos tos"
 IP type of service of the voice output. Default 184 (expedited forwarding).
 .TP
-.B "\-f file, \-\-sites file"
+.B "\-f file, \-\-sites file, \-\-config file"
 The sites file: one section per trunked site, with its frequencies and their
-channel numbers. See SITES.
+channel numbers. See SITES. It can also list channels to ask radiod for: see
+CONFIGURATION FILE.
 .TP
 .B "\-a ran, \-\-ran ran"
 Decode only frames with this radio access number, 0\-63, on channels no site
@@ -114,6 +115,39 @@ of its own; ran gives the radio access number before the site has. See
 examples/nxdnd\-sites.conf.
 .PP
 A site that names frequencies directly needs no section.
+.SH CONFIGURATION FILE
+With \-f file, nxdnd asks radiod for the channels its sites file lists itself, and radiod's own
+configuration needs only "data =" and "ttl =" in its [global] section. The file
+is in radiod's style: sections of key = value.
+.PP
+.nf
+[global]
+radio = airspy.local
+data = nxdn\-iq.local
+
+[Example 1]
+freq = "851m0125 851m5125 852m2625"
+channel = "677 678 72"
+request = 852m2625
+
+[Conventional]
+freq = 447m1000
+samprate = 9600
+.fi
+.PP
+radio is radiod's status group (the "status =" of its [global] section); data is
+the group the channels go to, which nxdnd listens to without being told on the
+command line (default: the one group given there). samprate, low, high, encoding
+and gain are as in radiod's configuration (defaults 19200, \-6250, +6250,
+or \-4500 and +4500 at 9600, f32le, 60). All of these may be in [global] or
+in a section of its own channels. freq lists a section's
+frequencies, which are all asked for unless request names some of them, or is
+"no". A sites file whose [global] names no radio, or that has none, asks
+for nothing.
+.PP
+A frequency radiod already sends to the same group is used as it is and never
+changed or released. The others are kept alive while nxdnd runs, asked for
+again after radiod restarts, and released when nxdnd stops.
 .SH SIGNALS
 SIGUSR1 raises the verbosity, SIGUSR2 lowers it. SIGTERM and SIGINT release the
 channels nxdnd asked for and end it.

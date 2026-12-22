@@ -9,8 +9,9 @@ include $(TOP)/ka9q.mk
 DAEMONS = p25d dmrd nxdnd
 
 ## libraries
-# shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests, -V
-LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o version.o
+# shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests, the channels
+# of a configuration file, -V
+LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o chanfile.o version.o
 # P25 Phase 1 and Phase 2; p25audio.o (voice output and the vocoder) and the AMBE+2 and IMBE
 # channel decoders are used by the other modes too
 LIBP25 = p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o p25audio.o \
@@ -26,7 +27,7 @@ OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) p25d.o dmrd.o nxdnd.o
 all: $(DAEMONS) $(LIBS)
 
 p25d: p25d.o libp25.a libdigital.a $(KA9Q_DEPS)
-	$(CC) $(LDFLAGS) -o $@ p25d.o libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ p25d.o libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)
 
 dmrd: dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_DEPS)
 	$(CC) $(LDFLAGS) -o $@ dmrd.o libdmr.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)

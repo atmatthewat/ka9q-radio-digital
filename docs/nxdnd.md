@@ -13,6 +13,25 @@ Everything else is the same: **mode = iq**, **encoding = f32le**, **agc = no** a
 
 For a trunked site, only the control channel has to be configured. For a conventional system, every channel does.
 
+**Or let *nxdnd* ask for its channels.** With a [global] section that names a *radiod*, the sites file (**-f**, below) also says which channels to ask it for, and *radiod*'s configuration needs nothing for NXDN but **data =** and **ttl =** in its own [global] section:
+
+```
+[global]
+radio = airspy.local
+data = nxdn-iq.local
+
+[Example 1]
+freq = "851m0125 851m5125 852m2625"
+channel = "677 678 72"
+request = 852m2625
+
+[Conventional]
+freq = 447m1000
+samprate = 9600
+```
+
+**radio** is *radiod*'s status group, the **status =** of its [global] section, and **data** the group the channels go to, which *nxdnd* then listens to without its being on the command line. Every frequency listed is asked for unless the section has **request**: a list of some of them (here the control channel), or **no**. **samprate = 9600** makes a section 4800 bps; the filter follows. The file's other keys, and what happens when *radiod* already has a channel or restarts, are as for *p25d*: see **Or let *p25d* ask for its channels** in [p25d.md](p25d.md). A sites file without **radio** asks for nothing, as before.
+
 ## Trunked sites
 
 A Type-C site has a control channel that grants calls on its traffic channels. *nxdnd* recognises one by what it decodes. A grant names its channel in one of two ways, and the site says which:

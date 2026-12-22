@@ -35,8 +35,8 @@ DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_
 NXDN_TESTS := trunk alias rx
 
 # chanctl/: asking radiod for channels without touching anyone else's, against a stand-in radiod
-# (fakeradiod.c), which the dmr tests that follow calls use too
-CHANCTL_TESTS := takeover
+# (fakeradiod.c), and the channels of a configuration file. The dmr tests that follow calls use it too
+CHANCTL_TESTS := takeover file
 FAKERADIOD := $(BIN)/fakeradiod.o
 
 # vocoder/: the vocoder seam, with a stand-in back end (vocoder_pattern.c) linked in ahead of the

@@ -2,6 +2,7 @@
 # The instance is the I/Q multicast group to decode, e.g., systemctl enable --now nxdnd@nxdn-iq.local
 # Every channel (SSRC) on the group is decoded; events from all instances are appended to /var/log/nxdnd.log
 # For voice output add -R, e.g. with systemctl edit: ExecStart= then ExecStart=@sbindir@/nxdnd -R nxdn-pcm.local %i
+# To have nxdnd ask radiod for its channels itself add -f file the same way, e.g. -f /etc/radio/nxdnd.conf
 
 [Unit]
 Description=NXDN decoder %i

@@ -19,7 +19,7 @@ include $(TOP)/ka9q.mk
 
 PAGES8 = docs/p25d.8 docs/dmrd.8 docs/nxdnd.8
 SERVICES = p25d@.service dmrd@.service nxdnd@.service
-EXAMPLES = dmrd-sites.conf nxdnd-sites.conf
+EXAMPLES = p25d.conf dmrd-sites.conf nxdnd-sites.conf
 FRAGMENTS = p25.conf dmr.conf nxdn.conf
 
 # Every directory install makes, deepest first, for uninstall to remove again when it is left empty

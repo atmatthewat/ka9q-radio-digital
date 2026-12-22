@@ -78,6 +78,10 @@ void chanctl_observe(struct chanctl *ctl,struct frontend const *frontend,chan_t 
 // another), EAGAIN (radiod's channels aren't known yet), ERANGE (outside the front end's coverage, radiod
 // would retune it), EINVAL, ENOMEM, or a sendto() error
 int chanctl_request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime);
+// As chanctl_request(), for a channel the program is to have as long as it runs, one from its configuration
+// file: to the other functions it is like one configured in radiod. chanctl_ours() says no, chanctl_request()
+// for it changes nothing, and only chanctl_destroy() releases it. Call it again and again like chanctl_request()
+int chanctl_keep(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime);
 // Keep a requested channel alive without changing it. Same returns; -1 with ENOENT if it isn't ours, has
 // expired, or its SSRC is someone else's channel now
 int chanctl_refresh(struct chanctl *ctl,uint32_t ssrc);
@@ -88,13 +92,16 @@ int chanctl_release(struct chanctl *ctl,uint32_t ssrc);
 // State of 'ssrc'; optionally the tag of the last command sent for it (radiod echoes it as COMMAND_TAG in status)
 // and the seconds since it was first requested without being confirmed (0 once confirmed)
 enum chanctl_state chanctl_state(struct chanctl *ctl,uint32_t ssrc,uint32_t *tag,double *pending);
-// True if 'ssrc' is a channel this handle asked radiod for (and so will release), not one configured
-// in radiod or someone else's
+// True if 'ssrc' is a channel this handle asked radiod for with chanctl_request(), and chanctl_release() will
+// release; not one from a configuration file or someone else's
 bool chanctl_ours(struct chanctl *ctl,uint32_t ssrc);
 
 // SSRC to ask for 'frequency' with: that of a channel already there in that form, whoever's, else a free
 // one by radiod's own rule (kHz, rounded; radio.c), stepping past every SSRC that is someone else's channel,
 // as radiod steps past collisions. 0 with errno EAGAIN until radiod's channels are known
 uint32_t chanctl_ssrc(struct chanctl *ctl,double frequency,struct chanctl_format const *format);
+// SSRC of an I/Q channel (linear, two channels) on 'frequency' that radiod sends to 'data' without this handle's
+// asking, in whatever form; 0 if there is none, or radiod's channels aren't known yet
+uint32_t chanctl_carried(struct chanctl *ctl,double frequency,struct sockaddr_storage const *data);
 
 #endif

@@ -5,6 +5,7 @@
 # (p25d asks radiod for their voice channels and releases them on stop).
 # For voice output add -R, e.g. with systemctl edit: ExecStart= then ExecStart=@sbindir@/p25d -R p25-pcm.local %i
 # For the vocoder frames themselves (for your own vocoder) add -F, e.g. -F p25-frames.local
+# To have p25d ask radiod for its channels itself add -f file the same way, e.g. -f /etc/radio/p25d.conf
 
 [Unit]
 Description=P25 decoder %i

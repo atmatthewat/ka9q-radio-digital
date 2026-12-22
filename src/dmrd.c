@@ -37,6 +37,7 @@
 #include "dmrvote.h"
 #include "dmrpacket.h"
 #include "chanctl.h"
+#include "chanfile.h"
 #include "iqinput.h"
 #include "version.h"
 
@@ -149,6 +150,8 @@ static bool Stations_bs = true,Stations_ms,Stations_direct,Stations_auto; // -s
 static bool Learn_crc_masks;          // -L: accept messages whose CRC fails with a residual seen twice
 static enum dmr_system_type System_type = DMR_SYSTEM_CONVENTIONAL; // -y
 static char const *Sites_file;        // -f
+static struct chanfile *Channels;     // those the file asks radiod for; NULL: none
+static struct chanfile_form const Forms[] = { { 19200, 6250 }, { 0, 0 } }; // four samples a symbol, the whole 12.5 kHz channel
 static struct configured_site *Sites;
 static int Nsites;
 
@@ -222,7 +225,7 @@ static void control_line(void *arg,struct dmr_control_line const *line);
 static void control_clear(void *arg,struct dmr_site_context const *channel,uint8_t slot,char const *reason);
 static int64_t control_wall_clock(void *arg);
 static uint64_t control_site_clock(void *arg);
-static void load_sites(char const *file);
+static void load_sites(char const *file,dictionary const *table);
 static void site_summaries(void);
 static void free_sites(void);
 static struct configured_site *find_site(uint64_t frequency_hz,struct configured_channel **channel);
@@ -246,6 +249,7 @@ static struct option Options[] = {
   {"max-calls", required_argument, NULL, 'm'},
   {"no-follow", no_argument, NULL, 'n'},
   {"sites", required_argument, NULL, 'f'},
+  {"config", required_argument, NULL, 'f'},
   {"input", required_argument, NULL, 'I'},
   {"locale", required_argument, NULL, 'l'},
   {"mobile", no_argument, NULL, 'M'},
@@ -267,7 +271,7 @@ static struct option Options[] = {
 static char const Optstring[] = "A:c:D:f:g:H:I:l:Lm:MnN:o:p:R:s:S:t:T:u:vVx:y:";
 
 static void usage(void){
-  fprintf(stderr,"Usage: %s [-v|--verbose] [-V|--version] [-l|--locale locale] [-A|--iface interface] [-o|--source <source-name-or-address>] [-S|--ssrc ssrc] [-t|--timeout seconds] [-u|--update seconds] [-c|--color-code n|any|track] [-M|--mobile] [-s|--stations bs|ms|direct|all|auto] [-L|--learn-crc-masks] [-y|--system-type conventional|capacity_plus|...] [-f|--sites sites_file] [-n|--no-follow] [-H|--hold seconds] [-g|--talkgroups list] [-x|--exclude list] [-m|--max-calls n] [-R|--pcm-out audio_mcast_address] [-D|--data-out packet_mcast_address] [-N|--name service_name] [-T|--ttl ttl] [-p|--tos tos] [-I|--input] iq_mcast_address [iq_mcast_address ...]\n",App_path);
+  fprintf(stderr,"Usage: %s [-v|--verbose] [-V|--version] [-l|--locale locale] [-A|--iface interface] [-o|--source <source-name-or-address>] [-S|--ssrc ssrc] [-t|--timeout seconds] [-u|--update seconds] [-c|--color-code n|any|track] [-M|--mobile] [-s|--stations bs|ms|direct|all|auto] [-L|--learn-crc-masks] [-y|--system-type conventional|capacity_plus|...] [-f|--config file] [-n|--no-follow] [-H|--hold seconds] [-g|--talkgroups list] [-x|--exclude list] [-m|--max-calls n] [-R|--pcm-out audio_mcast_address] [-D|--data-out packet_mcast_address] [-N|--name service_name] [-T|--ttl ttl] [-p|--tos tos] [-I|--input] iq_mcast_address [iq_mcast_address ...]\n",App_path);
 }
 
 int main(int argc,char *argv[]){
@@ -405,12 +409,19 @@ int main(int argc,char *argv[]){
       fprintf(stderr,"%s: --ssrc given, not following calls\n",App_path);
     Follow = false;
   }
-  if(Sites_file != NULL)
-    load_sites(Sites_file); // exits if it can't be read
-
   for(int i=optind; i < argc; i++){
     if(iq_add_input(argv[i]) != 0)
       break;
+  }
+  if(Sites_file != NULL){
+    dictionary * const table = iniparser_load(Sites_file);
+    if(table == NULL){
+      fprintf(stderr,"Can't load sites file %s\n",Sites_file);
+      exit(EX_NOINPUT);
+    }
+    load_sites(Sites_file,table); // exits if there is anything wrong with it
+    Channels = chanfile_load(Sites_file,table,Forms); // NULL if it asks for none
+    iniparser_freedict(table);
   }
   if(Iq_input.ninputs == 0){
     fprintf(stderr,"Specify at least one I/Q multicast group\n");
@@ -424,10 +435,10 @@ int main(int argc,char *argv[]){
   Iq_input.scan = look_around;
   Iq_input.started = decoder_started;
   Iq_input.stopped = decoder_stopped;
-  if(Follow){
+  if(Follow || Channels != NULL)
     Iq_input.status = observe_radio;
+  if(Follow)
     Iq_input.expired = followed_gone;
-  }
   iq_open();
   if(Output != NULL && p25_vocoder_name(P25_CODEC_AMBE2) != NULL){
     if((Audio_group = p25_audio_open(Output,Default_mcast_iface,Mcast_ttl,IP_tos,Name)) == NULL)
@@ -444,8 +455,14 @@ int main(int argc,char *argv[]){
       fprintf(stderr,"%s: packet data to %s\n",App_path,Packet_output);
   }
   iq_catch_signals();
+  if(Channels != NULL){
+    chanfile_start(Channels,Ctl_ttl);
+    while(Nradios < MAX_RADIOS && chanfile_radio(Channels,Nradios,&Radios[Nradios].control,&Radios[Nradios].ctl,&Radios[Nradios].format))
+      Radios[Nradios++].have_format = true; // follow in the form of the file's channels
+  }
   iq_input_loop(); // returns on a signal
   iq_close_sessions("shutdown");
+  chanfile_stop(Channels);
   site_summaries();
   free_sites(); // after every channel has gone: their pending counts are written here
   for(int i=0; i < Nradios; i++)
@@ -827,18 +844,15 @@ static int parse_color_code(char const *s,int def){
   return (ptr == s || *ptr != '\0' || x < 0 || x > 15) ? -3 : (int)x;
 }
 
-static void load_sites(char const *file){
-  dictionary *table = iniparser_load(file);
-  if(table == NULL){
-    fprintf(stderr,"Can't load sites file %s\n",file);
-    exit(EX_NOINPUT);
-  }
+static void load_sites(char const *file,dictionary const *table){
   int const nsect = iniparser_getnsec(table);
   Sites = calloc(nsect > 0 ? (size_t)nsect : 1,sizeof *Sites);
   assert(Sites != NULL);
   for(int sect=0; sect < nsect; sect++){
     char const * const name = iniparser_getsecname(table,sect);
-    config_validate_section(stderr,table,name,Site_keys,NULL);
+    if(chanfile_global(name))
+      continue; // the radiod, and what the channels asked of it have in common: chanfile.c
+    config_validate_section(stderr,table,name,Site_keys,Chanfile_keys);
     struct configured_site * const cs = &Sites[Nsites];
     strlcpy(cs->system_name,config_getstring(table,name,"system",name),sizeof cs->system_name);
     strlcpy(cs->site_name,config_getstring(table,name,"site",name),sizeof cs->site_name);
@@ -923,7 +937,6 @@ static void load_sites(char const *file){
       fprintf(stderr,"site %s/%s: %s, %d channels\n",cs->system_name,cs->site_name,dmr_system_type_name(type),cs->nchannels);
     Nsites++;
   }
-  iniparser_freedict(table);
 }
 
 static void free_sites(void){
@@ -1364,7 +1377,7 @@ static void hunt(int64_t now){
         uint32_t const ssrc = chanctl_ssrc(rd->ctl,(double)ch->frequency_hz,&rd->format);
         if(ssrc == 0)
           continue; // its channels aren't known yet
-        if(live_session(ssrc)){
+        if(live_session(ssrc) || chanctl_carried(rd->ctl,(double)ch->frequency_hz,&rd->format.data) != 0){
           done = true; // carried already (it is dark too): the next
           break;
         }

@@ -159,6 +159,7 @@ struct entry {
   double lifetime;         // s, 0 = none
   enum chanctl_state state;
   enum kind kind;
+  bool kept;               // by chanctl_keep(): the program's own configuration
   uint32_t tag;            // of the last command sent
   uint32_t tags[NTAGS];    // and of those before it, the last one first
   bool unsent;             // PENDING, and to be asked for by claim(), not resent
@@ -229,7 +230,8 @@ static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,cha
 static void note_samples(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan,int64_t now);
 static uint64_t start_survey(struct chanctl *ctl,int64_t now);
 static void survey_tick(struct chanctl *ctl,int64_t now);
-static int request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,int64_t now);
+static int ask(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,bool keep);
+static int request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,bool keep,int64_t now);
 static int release(struct chanctl *ctl,uint32_t ssrc,int64_t now);
 static struct entry *find_entry(struct chanctl *ctl,uint32_t ssrc);
 static struct seen *find_seen(struct chanctl *ctl,uint32_t ssrc);
@@ -397,6 +399,14 @@ void chanctl_observe(struct chanctl *ctl,struct frontend const *frontend,chan_t 
 }
 
 int chanctl_request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime){
+  return ask(ctl,ssrc,frequency,format,lifetime,false);
+}
+
+int chanctl_keep(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime){
+  return ask(ctl,ssrc,frequency,format,lifetime,true);
+}
+
+static int ask(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,bool keep){
   if(ctl == NULL || format == NULL || ssrc == 0 || ssrc == 0xffffffffu
      || !isfinite(frequency) || frequency <= 0 || !isfinite(lifetime) || lifetime <= 0
      || format->samprate <= 0 || (format->channels != 1 && format->channels != 2)
@@ -405,7 +415,7 @@ int chanctl_request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct ch
     return -1;
   }
   pthread_mutex_lock(&ctl->mutex);
-  int const r = request(ctl,ssrc,frequency,format,lifetime,now_ns());
+  int const r = request(ctl,ssrc,frequency,format,lifetime,keep,now_ns());
   int const e = errno;
   pthread_mutex_unlock(&ctl->mutex);
   errno = e;
@@ -441,7 +451,8 @@ int chanctl_release(struct chanctl *ctl,uint32_t ssrc){
   pthread_mutex_lock(&ctl->mutex);
   int64_t const now = now_ns();
   maintain(ctl,now);
-  int const r = release(ctl,ssrc,now);
+  struct entry const * const kept = find_entry(ctl,ssrc);
+  int const r = kept != NULL && kept->kept ? 0 : release(ctl,ssrc,now);
   int const e = errno;
   pthread_mutex_unlock(&ctl->mutex);
   errno = e;
@@ -453,7 +464,7 @@ bool chanctl_ours(struct chanctl *ctl,uint32_t ssrc){
     return false;
   pthread_mutex_lock(&ctl->mutex);
   struct entry const * const e = find_entry(ctl,ssrc);
-  bool const r = e != NULL && e->kind == OWN;
+  bool const r = e != NULL && e->kind == OWN && !e->kept;
   pthread_mutex_unlock(&ctl->mutex);
   return r;
 }
@@ -490,9 +501,11 @@ uint32_t chanctl_ssrc(struct chanctl *ctl,double frequency,struct chanctl_format
   int err = EAGAIN; // radiod's channels aren't known yet
   pthread_mutex_lock(&ctl->mutex);
   int64_t const now = now_ns();
-  // One already asked for, or shared, whatever its number
+  // One already asked for, whatever its form (a request may change it), or shared or kept in this one
   for(struct entry const *e = ctl->entries; e != NULL && r == 0; e = e->next)
-    if(fabs(e->frequency - frequency) < 0.5 && (format == NULL || address_match(&e->format.data,&format->data) == 1))
+    if(fabs(e->frequency - frequency) < 0.5
+       && (format == NULL || (e->kind == OWN && !e->kept && address_match(&e->format.data,&format->data) == 1)
+	   || same_form(frequency,format,e->frequency,&e->format)))
       r = e->ssrc;
   if(r == 0 && ctl->learned){
     err = EEXIST;
@@ -521,9 +534,27 @@ uint32_t chanctl_ssrc(struct chanctl *ctl,double frequency,struct chanctl_format
   return r;
 }
 
+uint32_t chanctl_carried(struct chanctl *ctl,double frequency,struct sockaddr_storage const *data){
+  if(ctl == NULL || data == NULL)
+    return 0;
+  uint32_t r = 0;
+  pthread_mutex_lock(&ctl->mutex);
+  int64_t const now = now_ns();
+  for(struct seen const *s = ctl->learned ? ctl->seen : NULL; s != NULL; s = s->next){
+    if(fabs(s->frequency - frequency) >= 0.5 || !alive(s,now) || !s->have_format || s->format.demod_type != LINEAR_DEMOD
+       || s->format.channels != 2 || address_match(&s->format.data,data) != 1 || getportnumber(&s->format.data) != getportnumber(data))
+      continue;
+    struct entry const * const e = find_entry(ctl,s->ssrc);
+    if((e == NULL || e->kind != OWN) && (r == 0 || s->ssrc < r))
+      r = s->ssrc;
+  }
+  pthread_mutex_unlock(&ctl->mutex);
+  return r;
+}
+
 // Under the handle's mutex from here on
 
-static int request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,int64_t now){
+static int request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,bool keep,int64_t now){
   maintain(ctl,now);
   if(!covered(ctl,frequency,format)){
     errno = ERANGE;
@@ -556,6 +587,7 @@ static int request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct cha
     e->frequency = frequency;
     e->format = *format;
     e->lifetime = lifetime;
+    e->kept = keep;
     e->last_wanted = now;
     e->next = ctl->entries;
     ctl->entries = e;
@@ -571,14 +603,16 @@ static int request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct cha
   }
   e->last_wanted = now;
   bool const changed = !same_form(frequency,format,e->frequency,&e->format);
-  if(e->kind != OWN){
+  if(e->kind != OWN || (e->kept && !keep)){
     if(changed){
       // Wants something else now; it isn't ours to change
       errno = EEXIST;
       return -1;
     }
+    e->kept |= keep;
     return keep_alive(ctl,e,now);
   }
+  e->kept |= keep;
   e->lifetime = lifetime;
   if(changed || e->state == CHANCTL_RELEASING){
     e->frequency = frequency;
