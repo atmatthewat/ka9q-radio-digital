@@ -860,6 +860,10 @@ static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,cha
   bool const theirs = !our_command && (!s->have_format || fabs(e->frequency - s->frequency) >= 0.5
 				       || address_match(&e->format.data,&s->format.data) != 1);
 
+  // A new channel may send a status before it has taken the command that made it: the template's,
+  // with no frequency and no tag. It says nothing of whose it is
+  if(s->tag == 0 && s->frequency == 0)
+    return;
   if(e->state == CHANCTL_RELEASING){
     if(!ending && (theirs || permanent)){
       remove_entry(ctl,e); // ours has gone, and someone else has its SSRC

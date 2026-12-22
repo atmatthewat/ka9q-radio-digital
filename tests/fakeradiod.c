@@ -151,8 +151,11 @@ static void command(struct fakeradiod *fr,uint8_t const *buffer,int length){
   if(fr->deaf)
     return;
   struct fchan *f = find(fr,ssrc);
-  if(f == NULL && (f = create(fr,ssrc)) == NULL)
-    return;
+  if(f == NULL){
+    if((f = create(fr,ssrc)) == NULL)
+      return;
+    send_status(fr,f,true); // as radiod may, before it takes the command
+  }
   decode_radio_status(&fe,&f->chan,buffer + 1,length - 1);
   if(probe.lifetime >= 0)
     f->lifestart = probe.lifetime;
