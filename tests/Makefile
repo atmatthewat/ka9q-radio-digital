@@ -15,7 +15,7 @@ TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
 # Reed-Solomon margin, symbol timing, channel requests
-P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest frameenc
+P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest frameenc hold
 ifeq ($(VOCODER),none)
 P25_TESTS += nombetest
 endif
@@ -28,11 +28,11 @@ ARGS_p25-framertest := 20000000 100000
 # following policy (dmrd.c included)
 DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_crc follows csbk_pf \
 	options_init pktencode residual_age readacross readacross_call ta_fid skew seqtable seqthreads \
-	policy timeslots probe_purpose ownstream csbkfix mbcsource attach learn unit
+	policy timeslots probe_purpose hold ownstream csbkfix mbcsource attach learn unit
 
 # nxdn/: the tracker, talker aliases, and the receiver on signals from a generator written from
 # the NXDN specification (nxdngen.c)
-NXDN_TESTS := trunk alias rx
+NXDN_TESTS := trunk alias rx hold
 
 # chanctl/: asking radiod for channels without touching anyone else's, against a stand-in radiod
 # (fakeradiod.c), and the channels of a configuration file. The dmr tests that follow calls use it too
@@ -84,7 +84,7 @@ $(BIN)/chanctl-%: chanctl/%.c $(FAKERADIOD) $(BIN)/globals.o $(TESTLIBS) $(KA9Q_
 $(FAKERADIOD): fakeradiod.c fakeradiod.h | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(addprefix $(BIN)/dmr-,policy probe_purpose timeslots): $(FAKERADIOD)
+$(addprefix $(BIN)/dmr-,policy probe_purpose timeslots hold) $(BIN)/nxdn-hold: $(FAKERADIOD)
 
 $(BIN)/vocoder-seam: vocoder/seam.c $(BIN)/vocoder_pattern.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)

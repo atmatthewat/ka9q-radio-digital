@@ -15,6 +15,7 @@
 #include <math.h>
 #include <unistd.h>
 #include <string.h>
+#include <strings.h>
 #include <locale.h>
 #include <signal.h>
 #include <getopt.h>
@@ -170,6 +171,8 @@ static int Nradios;
 static pthread_mutex_t Ctl_mutex = PTHREAD_MUTEX_INITIALIZER; // Radios, and every chanctl call
 static bool Follow = true;            // -n: don't
 static double Hold = 5.0;             // -H: a followed channel is kept this long after the last sign of a call
+static bool Hold_forever;             // -H forever: it is kept for as long as dmrd runs (hold_channels())
+static double const Held_lifetime = 10; // s, of a channel so kept: what it would outlive dmrd by if that died
 static int const Ctl_ttl = 1;         // commands to radiod, as tune and control send them
 #define MAX_ASKED 256
 // What a channel dmrd asked for is wanted for now, by timeslot: what the latest announcement of each of
@@ -188,6 +191,8 @@ static struct {
   int radio;                          // decoder on one is a followed channel, even once radiod has let it go
   int64_t logged;
   enum asked_for purpose[2];          // TS1, TS2
+  bool held;                          // -H forever, and it has been wanted for a call or as a rest channel
+  int64_t last_call;                  // -H forever: last sign of a call there, since it stays up without one
 } Asked[MAX_ASKED];
 static int Nasked;
 // SSRCs a decoder runs on (under Ctl_mutex; a session per sender, so an SSRC may be here twice): a
@@ -237,6 +242,7 @@ static void site_follow(void *arg,struct dmr_site *site,struct dmr_follow const 
 static void channel_follow(void *arg,struct dmr_site *site,struct dmr_follow const *f);
 static void keep_followed(struct decoder *dp,int64_t now);
 static void hunt(int64_t now);
+static void hold_channels(void);
 static int parse_ranges(struct tg_range *list,int n,char const *arg);
 
 static struct option Options[] = {
@@ -346,6 +352,9 @@ int main(int argc,char *argv[]){
       Max_calls = atoi(optarg);
       break;
     case 'H':
+      Hold_forever = strcasecmp(optarg,"forever") == 0;
+      if(Hold_forever)
+        break;
       Hold = strtod(optarg,NULL);
       if(Hold < 1)
         Hold = 1;
@@ -490,6 +499,8 @@ static void look_around(int64_t now){
   }
   if(Follow && Nsites > 0)
     hunt(now);
+  if(Hold_forever)
+    hold_channels();
 }
 
 // radiod sends a channel's I/Q without a break while it exists: a followed one whose data has
@@ -1104,11 +1115,15 @@ static bool purpose_either(int asked,enum asked_for p){
   return Asked[asked].purpose[0] == p || Asked[asked].purpose[1] == p;
 }
 // Calls followed now (under Ctl_mutex): channels dmrd asked for for a wanted call on either timeslot,
-// still asked for or up, but Asked[except]
+// still asked for or up, but Asked[except]. One held for good (-H forever) is up with or without a call:
+// it counts for Hold's 5 s after the last sign of one, as it would if it were let go then
 static int calls_followed(int except){
   int n = 0;
+  int64_t const now = Hold_forever ? gps_time_ns() : 0;
   for(int j=0; j < Nasked; j++){
     if(j == except || !purpose_either(j,ASKED_CALL))
+      continue;
+    if(Hold_forever && now - Asked[j].last_call > (int64_t)(Hold * BILLION))
       continue;
     enum chanctl_state const st = chanctl_state(Radios[Asked[j].radio].ctl,Asked[j].ssrc,NULL,NULL);
     n += st == CHANCTL_PENDING || st == CHANCTL_UP;
@@ -1188,7 +1203,7 @@ static void follow(char const *who,int64_t when,struct dmr_follow const *f){
       }
     }
     errno = 0;
-    int const rc = chanctl_request(r->ctl,ssrc,(double)f->frequency_hz,&r->format,Hold);
+    int const rc = chanctl_request(r->ctl,ssrc,(double)f->frequency_hz,&r->format,Hold_forever ? Held_lifetime : Hold);
     if(rc < 0 && errno == ERANGE)
       continue; // outside this radiod's front end: the next
     covered = true;
@@ -1206,9 +1221,15 @@ static void follow(char const *who,int64_t when,struct dmr_follow const *f){
       Asked[asked].radio = i;
       Asked[asked].logged = 0;
       Asked[asked].purpose[0] = Asked[asked].purpose[1] = ASKED_NONE;
+      Asked[asked].held = false;
+      Asked[asked].last_call = 0;
     }
-    if(asked >= 0)
+    if(asked >= 0){
       set_purpose(asked,f->timeslot,f->rest ? ASKED_REST : ASKED_CALL);
+      Asked[asked].held = Hold_forever;
+      if(!f->rest)
+        Asked[asked].last_call = gps_time_ns();
+    }
     // A line when the channel is asked for while no decoder is on it (at most every 2 s: the
     // announcements repeat until its I/Q arrives)
     int64_t const now_ns = gps_time_ns();
@@ -1306,6 +1327,17 @@ static bool keeps_carrier(int asked,bool const voice_on[3]){ // under Ctl_mutex;
       return true;
   return voice_on[0] && (asked < 0 || Asked[asked].purpose[0] != ASKED_UNWANTED || Asked[asked].purpose[1] != ASKED_UNWANTED);
 }
+// -H forever: every channel asked for for a call or as a rest channel is asked for on and on, a few times
+// a second (chanctl sends only when one is due), and so is asked for afresh if radiod restarts. Not a
+// probe that found nothing. Input thread, from look_around()
+static void hold_channels(void){
+  pthread_mutex_lock(&Ctl_mutex);
+  for(int j=0; j < Nasked; j++)
+    if(Asked[j].held && chanctl_refresh(Radios[Asked[j].radio].ctl,Asked[j].ssrc) < 0 && errno == ENOENT)
+      Asked[j].held = false; // someone else has its SSRC now: the next announcement asks under another
+  pthread_mutex_unlock(&Ctl_mutex);
+}
+
 static void keep_followed(struct decoder *dp,int64_t now){
   if(now == 0 || now < dp->next_refresh)
     return;
@@ -1326,6 +1358,8 @@ static void keep_followed(struct decoder *dp,int64_t now){
   pthread_mutex_lock(&Ctl_mutex);
   int const asked = find_asked(dp->sp->ssrc);
   if(keeps_carrier(asked,voice_on)){
+    if(asked >= 0 && (voice_on[0] || voice_on[1] || voice_on[2]))
+      Asked[asked].last_call = gps_time_ns();
     for(int i=0; i < Nradios; i++){
       if(chanctl_ours(Radios[i].ctl,dp->sp->ssrc)){
         chanctl_refresh(Radios[i].ctl,dp->sp->ssrc);
@@ -1393,6 +1427,8 @@ static void hunt(int64_t now){
           Asked[asked].ssrc = ssrc;
           Asked[asked].radio = r;
           Asked[asked].logged = 0;
+          Asked[asked].held = false;
+          Asked[asked].last_call = 0;
         }
         if(asked >= 0)
           set_purpose(asked,0,ASKED_PROBE);

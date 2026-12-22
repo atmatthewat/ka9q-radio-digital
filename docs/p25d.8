@@ -87,7 +87,8 @@ grant says so). They are logged; their voice is never decoded.
 Keep a voice channel, and its receiver, this long after the last call on it
 ends, so that a call granted there again finds it running. Default 30;
 fractions are allowed; 0 releases the channel as soon as its last call ends;
-at most 86400.
+at most 86400. "forever" keeps every channel p25d has asked for as long as it
+runs.
 The clock starts at the end of the last call on the channel; for 3 s after a
 call it followed (or the hang time, if shorter) a grant update naming the same
 call there starts no new call, while a grant, voice, or an update naming

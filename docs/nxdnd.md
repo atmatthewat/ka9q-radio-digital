@@ -53,7 +53,7 @@ channel = "677 678 72"
 
 ### Following
 
-When a call is granted, *nxdnd* asks *radiod* for its frequency at the call's own rate, so a site may mix 4800 and 9600 bps. The channel is kept for the hang time (**-H**, 30 seconds) after its last call, so that a reply there finds a receiver already locked, and released after that. If *nxdnd* stops without releasing one, *radiod* lets it go after 10 seconds.
+When a call is granted, *nxdnd* asks *radiod* for its frequency at the call's own rate, so a site may mix 4800 and 9600 bps. The channel is kept for the hang time (**-H**, 30 seconds) after its last call, so that a reply there finds a receiver already locked, and released after that. With **-H forever** it is kept for as long as *nxdnd* runs. If *nxdnd* stops without releasing one, *radiod* lets it go after 10 seconds.
 
 - **Which calls.** All of them, unless **-g**, **-x** or **-m** say otherwise. Those options also decide what is heard on channels configured in *radiod*.
 - **Encrypted calls.** A grant does not say whether a call is encrypted; only the traffic channel does. So every wanted call is followed until its own header says it is encrypted, and is then dropped. The site goes on repeating the grant, and *nxdnd* remembers not to follow it again. **-e** follows such calls to their end, for the log.

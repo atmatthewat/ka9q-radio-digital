@@ -17,6 +17,7 @@
 #include <math.h>
 #include <unistd.h>
 #include <string.h>
+#include <strings.h>
 #include <locale.h>
 #include <signal.h>
 #include <getopt.h>
@@ -344,7 +345,7 @@ static int IP_tos = DEFAULT_IP_TOS;
 static bool Follow = true;            // Ask radiod for the voice channels of calls granted on a control channel
 static bool Follow_encrypted;         // Including encrypted calls (logged, never heard)
 static int Max_calls;                 // Most calls followed at once, 0 = no limit
-static double Hangtime = DEFAULT_HANGTIME; // Seconds a voice channel is kept after its last call, 0 = none
+static double Hangtime = DEFAULT_HANGTIME; // Seconds a voice channel is kept after its last call, 0 = none, INFINITY = for good
 static uint16_t Allow[MAX_TALKGROUPS],Deny[MAX_TALKGROUPS]; // Talkgroups to follow (none: all) and not to follow
 static int Nallow,Ndeny;
 // --nac: the NACs to decode, as a P25 radio's NAC squelch has them (none: any). Data units and LCCH
@@ -525,8 +526,12 @@ int main(int argc,char *argv[]){
       {
 	char *ptr = NULL;
 	double const x = strtod(optarg,&ptr);
+	if(strcasecmp(optarg,"forever") == 0){
+	  Hangtime = INFINITY;
+	  break;
+	}
 	if(ptr == optarg || *ptr != '\0' || !isfinite(x) || x < 0 || x > 86400){
-	  fprintf(stderr,"Bad hang time \"%s\": seconds, 0 (release at once) to 86400\n",optarg);
+	  fprintf(stderr,"Bad hang time \"%s\": seconds, 0 (release at once) to 86400, or forever\n",optarg);
 	  exit(EX_USAGE);
 	}
 	Hangtime = x;
@@ -1115,7 +1120,8 @@ static void status_line(struct decoder const *dp){
 // grant updates, voice and hang_tick(). When the last call on it ends it is not released but kept (let_go()),
 // still asked for and its receiver still running, for the hang time (-H). A call granted there,
 // or voice heard there, in that time uses it as it is; with none, hang_tick() releases it as a
-// channel used to be released at once.
+// channel used to be released at once. With -H forever it stays, kept alive like any other, until
+// the site or p25d goes: radiod never holds a channel without p25d asking for it again and again.
 //
 // Why. Systems reuse frequencies: the reply in a conversation is usually granted the channel the
 // call before it had, and later calls come back to channels used a little earlier. Without a hang
@@ -1359,7 +1365,7 @@ static struct vchan *new_vchan(struct decoder *dp,int *nwork,struct site *site){
 // kept alive, and a kept one is let go when the hang time has passed with no call on it. Under
 // the site's lock
 static void hang_tick(struct decoder *dp,int *nwork,struct site *site){
-  int64_t const hang = llrint(Hangtime * BILLION);
+  int64_t const hang = isfinite(Hangtime) ? llrint(Hangtime * BILLION) : INT64_MAX;
   for(int i=0; i < MAX_VCHANS; i++){
     struct vchan * const vc = &site->vchans[i];
     if(!vc->used)
@@ -1368,7 +1374,10 @@ static void hang_tick(struct decoder *dp,int *nwork,struct site *site){
       if(Verbose && !vc->said){
 	// Said here, a block after it was kept, not in let_go(): a channel granted to the next call
 	// in the same batch of events (a grant naming another call ends the last) gets no line
-	add_log(dp,nwork,vc->kept,"NAC %03x voice channel %.6lf MHz ssrc %u kept for %g s",site->nac,vc->freq_hz * 1e-6,vc->ssrc,Hangtime);
+	char time[32] = "good"; // -H forever
+	if(isfinite(Hangtime))
+	  snprintf(time,sizeof time,"%g s",Hangtime);
+	add_log(dp,nwork,vc->kept,"NAC %03x voice channel %.6lf MHz ssrc %u kept for %s",site->nac,vc->freq_hz * 1e-6,vc->ssrc,time);
 	vc->said = true;
       }
       if(site->now - vc->kept >= hang){

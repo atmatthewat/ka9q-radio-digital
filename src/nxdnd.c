@@ -16,6 +16,7 @@
 #include <math.h>
 #include <unistd.h>
 #include <string.h>
+#include <strings.h>
 #include <locale.h>
 #include <signal.h>
 #include <getopt.h>
@@ -243,7 +244,7 @@ static int Ran = -1;                  // -a: RAN of channels no site lists, -1 a
 static bool Follow = true;            // Ask radiod for the traffic channels of granted calls
 static bool Follow_encrypted;         // Including encrypted calls (logged, never heard)
 static int Max_calls;                 // Most calls followed at once, 0 = no limit
-static double Hangtime = 30;          // Seconds a traffic channel is kept after its last call, 0 = none
+static double Hangtime = 30;          // Seconds a traffic channel is kept after its last call, 0 = none, INFINITY = for good
 static uint16_t Allow[MAX_TALKGROUPS],Deny[MAX_TALKGROUPS]; // Talkgroups to follow (none: all) and not to follow
 static int Nallow,Ndeny;
 
@@ -365,8 +366,12 @@ int main(int argc,char *argv[]){
       {
 	char *ptr = NULL;
 	double const x = strtod(optarg,&ptr);
+	if(strcasecmp(optarg,"forever") == 0){
+	  Hangtime = INFINITY;
+	  break;
+	}
 	if(ptr == optarg || *ptr != '\0' || !isfinite(x) || x < 0 || x > 86400){
-	  fprintf(stderr,"Bad hang time \"%s\": seconds, 0 (release at once) to 86400\n",optarg);
+	  fprintf(stderr,"Bad hang time \"%s\": seconds, 0 (release at once) to 86400, or forever\n",optarg);
 	  exit(EX_USAGE);
 	}
 	Hangtime = x;
@@ -1439,7 +1444,7 @@ static void hang_tick(struct site *site,struct decoder *dp){
     struct vchan * const vc = &site->vchans[i];
     if(!vc->used)
       continue;
-    if(vc->kept != 0 && site->now - vc->kept >= llrint(Hangtime * BILLION)){
+    if(vc->kept != 0 && isfinite(Hangtime) && site->now - vc->kept >= llrint(Hangtime * BILLION)){
       drop_vchan(dp,vc);
       continue;
     }
