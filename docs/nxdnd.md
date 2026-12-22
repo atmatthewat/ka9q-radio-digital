@@ -40,7 +40,7 @@ When a call is granted, *nxdnd* asks *radiod* for its frequency at the call's ow
 - **Encrypted calls.** A grant does not say whether a call is encrypted; only the traffic channel does. So every wanted call is followed until its own header says it is encrypted, and is then dropped. The site goes on repeating the grant, and *nxdnd* remembers not to follow it again. **-e** follows such calls to their end, for the log.
 - **Channels configured in radiod** are used as they are and never changed or released. Configuring all of a site's frequencies means that no call's beginning depends on a new channel being made.
 - **Beyond the front end's coverage.** Each *radiod* that *nxdnd* hears is asked in turn. A frequency none of them covers is logged once.
-- Nothing is asked of a *radiod* in the first 2.5 seconds, so that the channels it already has are known.
+- Nothing is asked of a *radiod* until all the channels it already has are known, which takes under a second (longer with hundreds of channels). None of them is ever changed or released: where one has the usual SSRC (the frequency in kHz), the next free one is used (see *p25d.md*, **Your other channels are left alone**).
 
 ### Radio access number
 

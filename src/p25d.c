@@ -1054,9 +1054,12 @@ static void status_line(struct decoder const *dp){
 // (p25_trunk_set_heard()). Log lines and commands wait in the decode thread's work list (MAX_WORK)
 // for site_unlock(). Done as a batch, a release is dropped when the same batch asks for that SSRC
 // again (its frequency granted to the next call at once), so radiod's channel is not torn down
-// and built again. A refusal (ERANGE: outside the front end's coverage; EEXIST: that SSRC is
-// another channel) is known only after the lock is let go, so it is taken again to record it: the
+// and built again. A refusal (ERANGE: outside the front end's coverage) is known only after the
+// lock is let go, so it is taken again to record it: the
 // frequency is not asked for again, the call is marked refused, and no quiet time follows it.
+// EEXIST (someone else's channel has taken that SSRC since) and EAGAIN (radiod has restarted, and its
+// channels aren't known yet) refuse nothing: the entry is dropped, and the call's next grant update
+// asks again, under whatever SSRC is free then.
 //
 // Asking for a voice channel and linking it. For a followed call, want_channel() takes in turn:
 // the control carrier's other timeslot (nothing to ask for), a frequency radiod refused (not
@@ -1468,17 +1471,18 @@ static bool want_channel(struct decoder *dp,int *nwork,struct site *site,struct 
   }
   pthread_mutex_lock(&Ctl_mutex);
   uint32_t ssrc = 0;
+  *why = "radiod's command address or the control channel's format not known yet";
   if(site->ctl != NULL && site->have_format){
     struct chanctl_format format;
     call_format(&format,site,(fc->flags & P25_TRUNK_F_TDMA) != 0);
     // The two slots of a Phase 2 channel get the same SSRC: one radiod channel serves both
     ssrc = chanctl_ssrc(site->ctl,(double)fc->freq_hz,&format);
+    if(ssrc == 0)
+      *why = errno == EAGAIN ? "radiod's channels not known yet" : "no SSRC free for it";
   }
   pthread_mutex_unlock(&Ctl_mutex);
-  if(ssrc == 0){
-    *why = "radiod's command address or the control channel's format not known yet";
+  if(ssrc == 0)
     return false;
-  }
   if((vc = new_vchan(dp,nwork,site)) == NULL){
     *why = "no room for another voice channel"; // can't be: a call needing one has one
     return false;
@@ -1751,24 +1755,29 @@ static void site_unlock(struct site *site,struct decoder *dp,int nwork){
 	// Refused: log once per frequency, and stop asking for it
 	pthread_mutex_lock(&site->lock);
 	bool first = false;
-	if((err == ERANGE || err == EEXIST) && !was_refused(site,w->freq_hz)){
+	if(err == ERANGE && !was_refused(site,w->freq_hz)){
 	  first = true;
 	  if(site->nrefused < MAX_REFUSED)
 	    site->refused[site->nrefused++] = w->freq_hz;
 	}
 	struct fcall * const fc = find_call(site,w->call_id);
-	if(fc != NULL && (err == ERANGE || err == EEXIST)){
+	if(fc != NULL && (err == ERANGE || err == EEXIST || err == EAGAIN)){
 	  fc->requested = false;
-	  fc->refused = true;
+	  fc->refused = err == ERANGE; // else its next grant update asks again
 	  p25_trunk_set_heard(site->trunk,fc->id,false); // nothing listens there: no quiet time after it
 	  struct vchan * const vc = vchan_ssrc(site,w->ssrc);
-	  if(vc != NULL && !ssrc_needed(site,w->ssrc,NULL))
-	    vc->kept = site->now; // nothing needs it: let hang_tick() let it go
+	  if(vc != NULL && !ssrc_needed(site,w->ssrc,NULL)){
+	    if(err == ERANGE)
+	      vc->kept = site->now; // nothing needs it: let hang_tick() let it go
+	    else
+	      vc->used = false; // that SSRC isn't ours
+	  }
 	}
 	pthread_mutex_unlock(&site->lock);
-	if(first || (err != ERANGE && err != EEXIST && Verbose))
+	if(first || (err != ERANGE && Verbose))
 	  log_line(ssrc,freq,0,"NAC %03x can't follow calls on %.6lf MHz (ssrc %u): %s%s",nac,w->freq_hz * 1e-6,w->ssrc,
-		   err == ERANGE ? "outside the front end's coverage" : err == EEXIST ? "that SSRC is another channel" : strerror(err),
+		   err == ERANGE ? "outside the front end's coverage" : err == EEXIST ? "that SSRC is another channel now"
+		   : err == EAGAIN ? "radiod's channels not known yet" : strerror(err),
 		   first ? "; not asking for it again" : "");
       }
       break;

@@ -7,6 +7,7 @@
 #define main dmrd_main
 #include "dmrd.c"
 #undef main
+#include "fakeradiod.h"
 static int Bad;
 static void check(char const *what,bool ok){
   printf("%s %s\n",ok ? "ok  " : "FAIL",what);
@@ -30,10 +31,8 @@ static bool keeps(uint64_t hz,bool ts1,bool ts2){
 int main(void){
   App_path = "timeslots";
   setlinebuf(stdout);
-  struct sockaddr_storage ctl;
   char iface[256];
-  resolve_mcast("239.26.1.31",&ctl,DEFAULT_STAT_PORT,iface,sizeof iface,0);
-  Radios[0].ctl = chanctl_create(&ctl,NULL,0);
+  Radios[0].ctl = fakeradiod_handle(fakeradiod_start("239.26.1.31","239.26.1.32",true));
   struct chanctl_format * const format = &Radios[0].format;
   memset(format,0,sizeof *format);
   format->samprate = 19200; format->channels = 2; format->encoding = F32LE;

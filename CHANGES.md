@@ -6,5 +6,11 @@ version 1.0 these may change from one version to the next.
 
 ## Not yet released
 
+- A followed call's voice channel no longer always has the frequency in kHz as its SSRC: where another
+  channel of *radiod*'s has that number, on any group, it has the next free one, in the log lines and as the
+  SSRC of the speech streams that take the channel's.
+- *p25d*: a call may be logged **not followed: radiod's channels not known yet** in the first second. **that
+  SSRC is another channel; not asking for it again** is no longer logged: another SSRC is used.
+- *nxdnd*: **can't follow calls on ... MHz** no longer mentions the SSRC, for the same reason.
 - First public version: *p25d*, *dmrd* and *nxdnd*, moved here from ka9q-radio.
 - The vocoder frame stream uses RTP payload type 97 and ka9q-radio encoding number 12.

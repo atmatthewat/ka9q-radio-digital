@@ -166,7 +166,9 @@ Repeaters dmrd asks for are asked for in the form of the I/Q channels it
 already decodes from that radiod, with a lifetime of \-H seconds, refreshed
 while they are needed; radiod builds them from its [global] section, whose
 "data =" must be set. Where there is more than one radiod, each is asked in
-turn until one covers the frequency.
+turn until one covers the frequency. No channel dmrd did not ask for is ever
+changed or released: where one has the usual SSRC (the frequency in kHz), the
+next free one is used.
 .SH SITES
 .nf
 [SCMTD 1]

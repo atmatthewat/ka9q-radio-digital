@@ -89,9 +89,9 @@
 // other (release_channel()).
 //
 // Channels radiod carries already. A traffic channel configured in radiod needs no request, and
-// chanctl.c neither changes nor releases one, but it can only know of a channel whose status it has
-// seen. So nothing is asked of a radiod in the first Settle seconds after its first status: by then
-// every channel on the input groups has sent one.
+// chanctl.c neither changes nor releases one, nor any other channel nxdnd did not ask for, whatever group
+// it is on. Nothing is asked of a radiod until chanctl knows all its channels, under a second
+// after its first status; a grant before that is acted on when it is repeated.
 //
 // Voice. The tracker labels each frame's voice, by the rule of p25d and dmrd: a transmission starts
 // clear, the last word (a VCALL's cipher type) wins, nothing is held back. Voice labelled clear, of a
@@ -112,7 +112,6 @@
 static double const Lifetime = 10;    // Seconds a channel lives after the last request or refresh (see p25d.c)
 static int64_t const Refresh = BILLION / 2;   // How often one is asked for again (chanctl sends only when due)
 static int64_t const Tick = BILLION / 5;      // and a site's timeouts looked at
-static int64_t const Settle = 5 * BILLION / 2;
 static int64_t const Repeat = 60 * BILLION;   // A message logged is not logged again for this long
 static int const Ctl_ttl = 1;         // Commands to radiod, as tune and control send them
 // The channel filter to ask for. 9600 bps: the whole 12.5 kHz channel; 4800 bps: +/-4.5 kHz, which its
@@ -254,7 +253,6 @@ static struct radio {
   struct chanctl *ctl;
   struct chanctl_format format;       // of an I/Q channel it sends, not one nxdnd asked for
   bool have_format;
-  int64_t since;                      // when its first status came
 } Radios[MAX_RADIOS];
 static int Nradios;
 static struct {
@@ -517,7 +515,6 @@ static void observe_radio(struct session *sp){
       memset(&Radios[r],0,sizeof Radios[r]);
       Radios[r].control = *control;
       Radios[r].ctl = ctl;
-      Radios[r].since = gps_time_ns();
       if(Verbose)
 	fprintf(stderr,"%s: radiod commands to %s\n",App_path,formatsock(control,false));
     }
@@ -1300,7 +1297,7 @@ static void want_channel(struct site *site,struct decoder *dp,struct nxdn_trunk_
   for(int k=0; k < tries && !asked; k++){
     int const r = (from + k) % Nradios;
     struct radio * const rp = &Radios[r];
-    if(!rp->have_format || gps_time_ns() - rp->since < Settle){
+    if(!rp->have_format || !chanctl_ready(rp->ctl)){
       refused = false; // too soon to say
       break;
     }
@@ -1315,7 +1312,11 @@ static void want_channel(struct site *site,struct decoder *dp,struct nxdn_trunk_
     format.samprate = (int)nxdn_rx_samprate(rate);
     format.high = filter_edge(rate);
     format.low = -format.high;
+    int const pt = pt_from_info(format.samprate,format.channels,format.encoding); // as radiod chooses it
+    format.pt = pt > 0 ? pt : 0; // 0: unknown, taken from the new channel's status
     uint32_t const ssrc = vc != NULL ? vc->ssrc : chanctl_ssrc(rp->ctl,(double)e->freq_hz,&format);
+    if(ssrc == 0)
+      break;
     if(vc == NULL){
       // Its entry first, so that the channel's thread finds it. A free one, or the one kept longest
       struct vchan *slot = NULL;
@@ -1346,12 +1347,15 @@ static void want_channel(struct site *site,struct decoder *dp,struct nxdn_trunk_
       int const err = errno;
       vc->used = false;
       vc = NULL;
-      if(err == ERANGE || err == EEXIST){
+      if(err == ERANGE){
 	refused = true;
 	if(site->nrefused < MAX_REFUSED){
 	  site->refused[site->nrefused].freq_hz = e->freq_hz;
 	  site->refused[site->nrefused++].radio = r;
 	}
+      } else if(err == EEXIST || err == EAGAIN){
+	refused = false; // someone else has that SSRC now, or radiod has restarted: the next grant asks afresh
+	break;
       } else
 	add_log(dp,e->time,"can't ask radiod for %.6lf MHz: %s",e->freq_hz * 1e-6,strerror(err));
       continue;
@@ -1381,7 +1385,7 @@ static void want_channel(struct site *site,struct decoder *dp,struct nxdn_trunk_
       w->ssrc = vc->ssrc;
     }
   } else if(refused){
-    add_log(dp,e->time,"can't follow calls on %.6lf MHz: outside the front end's coverage, or its SSRC is another channel; not asking again",
+    add_log(dp,e->time,"can't follow calls on %.6lf MHz: outside the front end's coverage; not asking again",
 	    e->freq_hz * 1e-6);
     if(site->nunreachable < MAX_REFUSED)
       site->unreachable[site->nunreachable++] = e->freq_hz;

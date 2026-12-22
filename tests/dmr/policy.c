@@ -1,5 +1,5 @@
 // dmrd's following policy (-g, -x, -m, rest channels) driven directly: dmrd.c included, its main renamed.
-// The chanctl handle sends to 239.26.1.31, which nothing listens to; without status it covers everything.
+// The radiod asked is a stand-in that answers but makes no channel (../fakeradiod.c), so they stay pending.
 // Checks, besides the filters: a call on a channel dmrd already follows (a Capacity Plus call takes the
 // rest channel) is filtered and counted like any other (review S1), and only channels dmrd made are
 // recorded, a decoder already on a channel radiod carries being left alone (S5)
@@ -7,6 +7,7 @@
 #define main dmrd_main
 #include "dmrd.c"
 #undef main
+#include "fakeradiod.h"
 static int Bad;
 static void callg(char const *label,uint64_t hz,uint32_t tg,int bits,bool attached,bool rest,bool group){
   struct dmr_follow f;
@@ -43,10 +44,8 @@ static void setup_format(struct chanctl_format *format,char *iface,size_t len){
 int main(void){
   App_path = "policy";
   setlinebuf(stdout);
-  struct sockaddr_storage ctl;
   char iface[256];
-  resolve_mcast("239.26.1.31",&ctl,DEFAULT_STAT_PORT,iface,sizeof iface,0);
-  Radios[0].ctl = chanctl_create(&ctl,NULL,0);
+  Radios[0].ctl = fakeradiod_handle(fakeradiod_start("239.26.1.31","239.26.1.32",true));
   setup_format(&Radios[0].format,iface,sizeof iface);
   Radios[0].have_format = true;
   Nradios = 1;
@@ -97,8 +96,10 @@ int main(void){
   Max_calls = 0;
   struct sockaddr_storage ctl2;
   resolve_mcast("239.26.1.33",&ctl2,DEFAULT_STAT_PORT,iface,sizeof iface,0);
-  Radios[1].ctl = chanctl_create(&ctl2,NULL,0);
   setup_format(&Radios[1].format,iface,sizeof iface);
+  struct fakeradiod * const second = fakeradiod_start("239.26.1.33","239.26.1.32",true);
+  fakeradiod_add(second,457975,457975000,&Radios[1].format,NULL,0); // radiod's own
+  Radios[1].ctl = fakeradiod_handle(second);
   Radios[1].have_format = true;
   Radios[0].have_format = false; // only the second radiod now
   Nradios = 2;

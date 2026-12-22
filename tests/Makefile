@@ -9,7 +9,7 @@ include $(TOP)/ka9q.mk
 
 SRC := $(TOP)/src
 # ours ahead of ka9q-radio's: a checkout of it may still hold older copies of these files
-override CPPFLAGS := -iquote $(SRC) $(CPPFLAGS)
+override CPPFLAGS := -iquote $(SRC) -iquote $(TOP)/tests $(CPPFLAGS)
 BIN := bin
 TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
@@ -34,13 +34,18 @@ DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_
 # the NXDN specification (nxdngen.c)
 NXDN_TESTS := trunk alias rx
 
+# chanctl/: asking radiod for channels without touching anyone else's, against a stand-in radiod
+# (fakeradiod.c), which the dmr tests that follow calls use too
+CHANCTL_TESTS := takeover
+FAKERADIOD := $(BIN)/fakeradiod.o
+
 # vocoder/: the vocoder seam, with a stand-in back end (vocoder_pattern.c) linked in ahead of the
 # tree's, whichever VOCODER built it; make VOCODER=tests/vocoder/vocoder_pattern.c builds the whole
 # tree with it
 VOCODER_TESTS := seam
 
 TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) \
-	$(addprefix vocoder-,$(VOCODER_TESTS))
+	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS))
 
 .PHONY: test clean
 test: $(addprefix run-,$(TESTS))
@@ -72,6 +77,14 @@ $(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_D
 
 $(BIN)/nxdn-%: nxdn/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
+
+$(BIN)/chanctl-%: chanctl/%.c $(FAKERADIOD) $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(FAKERADIOD): fakeradiod.c fakeradiod.h | $(BIN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(addprefix $(BIN)/dmr-,policy probe_purpose timeslots): $(FAKERADIOD)
 
 $(BIN)/vocoder-seam: vocoder/seam.c $(BIN)/vocoder_pattern.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)

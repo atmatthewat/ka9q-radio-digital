@@ -57,23 +57,32 @@ int chanctl_format(struct chanctl_format *format,struct frontend const *frontend
 
 // Open a control handle to the radiod whose command (= status) group is 'radio' (frontend.metadata_dest_socket,
 // decoded from STATUS_DEST_SOCKET), sending on 'iface' (NULL for the default) with multicast 'ttl', as tune.c does
+// The handle listens there too, on a thread of its own, and first learns every channel radiod has, so that
+// it never changes or releases one it did not make. Its functions may be called from any thread
 struct chanctl *chanctl_create(struct sockaddr_storage const *radio,char const *iface,int ttl);
 // Release every channel the handle created, then close it
 void chanctl_destroy(struct chanctl *ctl);
 
-// Show the handle a status packet the caller has decoded. Optional, but without it the handle cannot confirm
-// requests, notice channels it did not create, follow the front end tuning or retry lost commands
+// True once radiod's channels are known (about 0.7 s after radiod first answers). Before that, and while radiod
+// restarts, nothing is asked for
+bool chanctl_ready(struct chanctl *ctl);
+
+// Show the handle a status packet the caller has decoded (from a data group). Optional: it keeps what the
+// handle knows of the caller's channels fresh, and so saves polls
 void chanctl_observe(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan);
 
 // Ask for channel 'ssrc' on 'frequency' Hz in 'format', disappearing 'lifetime' seconds after the last request
-// or refresh (0 = never). Cheap and idempotent: call it as often as you like, it sends only when needed and
-// at most every 100 ms per SSRC. Returns 1 if a command was sent, 0 if none was needed, -1 on error with errno
-// EEXIST (ssrc is someone else's channel in another form), ERANGE (outside the front end's coverage, radiod
+// or refresh. Cheap and idempotent: call it as often as you like, it sends only when needed and
+// at most every 100 ms per SSRC. Returns 1 if a command was sent, 0 if none was needed or it has to wait (call
+// again), -1 on error with errno EEXIST (ssrc is someone else's channel in another form; chanctl_ssrc() gives
+// another), EAGAIN (radiod's channels aren't known yet), ERANGE (outside the front end's coverage, radiod
 // would retune it), EINVAL, ENOMEM, or a sendto() error
 int chanctl_request(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime);
-// Keep a requested channel alive without changing it. Same returns; -1 with ENOENT if it isn't ours or has expired
+// Keep a requested channel alive without changing it. Same returns; -1 with ENOENT if it isn't ours, has
+// expired, or its SSRC is someone else's channel now
 int chanctl_refresh(struct chanctl *ctl,uint32_t ssrc);
-// Let it go now. Channels the handle created are removed within a block; shared ones are left to expire
+// Let it go now. Channels the handle created are removed within a block; shared ones, and any not surely ours
+// still, are left to expire
 int chanctl_release(struct chanctl *ctl,uint32_t ssrc);
 
 // State of 'ssrc'; optionally the tag of the last command sent for it (radiod echoes it as COMMAND_TAG in status)
@@ -83,8 +92,9 @@ enum chanctl_state chanctl_state(struct chanctl *ctl,uint32_t ssrc,uint32_t *tag
 // in radiod or someone else's
 bool chanctl_ours(struct chanctl *ctl,uint32_t ssrc);
 
-// SSRC for a frequency by radiod's own rule (kHz, rounded; radio.c), stepping past SSRCs that are someone
-// else's channels on other frequencies or in other formats, as radiod steps past collisions
+// SSRC to ask for 'frequency' with: that of a channel already there in that form, whoever's, else a free
+// one by radiod's own rule (kHz, rounded; radio.c), stepping past every SSRC that is someone else's channel,
+// as radiod steps past collisions. 0 with errno EAGAIN until radiod's channels are known
 uint32_t chanctl_ssrc(struct chanctl *ctl,double frequency,struct chanctl_format const *format);
 
 #endif

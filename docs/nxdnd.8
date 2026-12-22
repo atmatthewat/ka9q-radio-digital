@@ -20,7 +20,9 @@ built with a vocoder: make VOCODER=, mbelib by default when it is found; see
 p25d(8)). A group call's stream is its talkgroup.
 .PP
 When a control channel grants a call on a frequency no channel carries, nxdnd
-asks radiod for it, for as long as it is needed.
+asks radiod for it, for as long as it is needed. No channel it did not ask for is
+ever changed or released: where one has the usual SSRC (the frequency in kHz),
+the next free one is used.
 .PP
 This page is a summary. docs/nxdnd.md in ka9q-radio-digital
 (https://github.com/atmatthewat/ka9q-radio-digital) describes the radiod

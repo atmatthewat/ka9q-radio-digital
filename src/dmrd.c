@@ -1149,6 +1149,10 @@ static void follow(char const *who,int64_t when,struct dmr_follow const *f){
       continue;
     tried = true;
     uint32_t const ssrc = chanctl_ssrc(r->ctl,(double)f->frequency_hz,&r->format);
+    if(ssrc == 0){
+      covered = true; // radiod's channels aren't known yet: the announcement will be repeated
+      break;
+    }
     int asked = find_asked(ssrc);
     if(asked < 0 && (f->attached || (live_ssrc(ssrc) && chanctl_state(r->ctl,ssrc,NULL,NULL) == CHANCTL_NONE))){
       covered = true;
@@ -1176,7 +1180,8 @@ static void follow(char const *who,int64_t when,struct dmr_follow const *f){
       continue; // outside this radiod's front end: the next
     covered = true;
     if(rc < 0){
-      if(refusal_due(f->frequency_hz,0))
+      // (Neither radiod restarted since nor an SSRC that someone else has taken stops the next announcement)
+      if(errno != EAGAIN && errno != EEXIST && refusal_due(f->frequency_hz,0))
         snprintf(text,sizeof text,"can't follow %s: %s",where,strerror(errno));
       break;
     }
@@ -1357,6 +1362,8 @@ static void hunt(int64_t now){
         if(!rd->have_format)
           continue;
         uint32_t const ssrc = chanctl_ssrc(rd->ctl,(double)ch->frequency_hz,&rd->format);
+        if(ssrc == 0)
+          continue; // its channels aren't known yet
         if(live_session(ssrc)){
           done = true; // carried already (it is dark too): the next
           break;
