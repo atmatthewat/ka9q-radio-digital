@@ -65,7 +65,8 @@ static bool untouched(struct fakeradiod *fr,uint32_t ssrc,int samprate,char cons
   struct fakechannel const c = fakeradiod_get(fr,ssrc);
   return c.there && c.samprate == samprate && c.lifetime == 0 && strcmp(c.group,group) == 0 && c.commands == 0;
 }
-// Ask, and go on asking, as a decoder does, for n ms
+// Ask, and go on asking, as a decoder does, for n ms. The last answer: -1 refused, else 0, or 1 if that
+// call happened to be the one that sent something
 static int keep(struct chanctl *ctl,uint32_t ssrc,int n,double lifetime){
   int r = 0;
   for(int i=0; i <= n / 50; i++){
@@ -122,7 +123,7 @@ static void scenario(void){
     ms(50);
   check(chanctl_ready(ctl),"a radiod with no channels: known all the same");
   check(chanctl_ssrc(ctl,F,&Iq) == X,"a free frequency: radiod's own number for it");
-  check(keep(ctl,X,300,2) == 0 && chanctl_state(ctl,X,NULL,NULL) == CHANCTL_UP,"asked for, and up");
+  check(keep(ctl,X,300,2) >= 0 && chanctl_state(ctl,X,NULL,NULL) == CHANCTL_UP,"asked for, and up");
   check(fakeradiod_get(fr,X).full == 1,"with one command");
   keep(ctl,X,3000,2);
   check(fakeradiod_get(fr,X).there && fakeradiod_get(fr,X).full == 1,"kept past its lifetime by keepalives alone");
@@ -139,7 +140,7 @@ static void scenario(void){
   check(chanctl_ssrc(ctl,F,&Iq) == X + 1,"the user's FM channel has the number: the next one");
   errno = 0;
   check(chanctl_request(ctl,X,F,&Iq,2) == -1 && errno == EEXIST,"the number itself is refused (EEXIST)");
-  check(keep(ctl,X + 1,500,2) == 0 && fakeradiod_get(fr,X + 1).there && fakeradiod_get(fr,X + 1).samprate == 19200,"ours is made beside it");
+  check(keep(ctl,X + 1,500,2) >= 0 && fakeradiod_get(fr,X + 1).there && fakeradiod_get(fr,X + 1).samprate == 19200,"ours is made beside it");
   check(chanctl_ssrc(ctl,F,&Iq) == X + 1,"and is the one for that frequency from then on");
   chanctl_release(ctl,X + 1);
   ms(Reading ? 700 : 2000);
@@ -151,7 +152,7 @@ static void scenario(void){
   ctl = open_ready(fr);
   int const before = fakeradiod_get(fr,X + 1).commands,full = fakeradiod_get(fr,X + 1).full;
   check(chanctl_ssrc(ctl,F,&Iq) == X + 1,"a configured channel in our form, numbered one up: that one");
-  check(keep(ctl,X + 1,1500,1) == 0 && chanctl_state(ctl,X + 1,NULL,NULL) == CHANCTL_UP && !chanctl_ours(ctl,X + 1),"used as it is, not ours");
+  check(keep(ctl,X + 1,1500,1) >= 0 && chanctl_state(ctl,X + 1,NULL,NULL) == CHANCTL_UP && !chanctl_ours(ctl,X + 1),"used as it is, not ours");
   chanctl_release(ctl,X + 1);
   finish(ctl);
   ms(100);
@@ -163,7 +164,7 @@ static void scenario(void){
   fakeradiod_add(fr,X + 1,F,&Iq,NULL,3);
   ms(100);
   check(chanctl_ssrc(ctl,F,&Iq) == X + 1,"another program's channel in our form, made since: that one");
-  check(keep(ctl,X + 1,4000,10) == 0 && !chanctl_ours(ctl,X + 1),"shared");
+  check(keep(ctl,X + 1,4000,10) >= 0 && !chanctl_ours(ctl,X + 1),"shared");
   check(fakeradiod_get(fr,X + 1).there && fakeradiod_get(fr,X + 1).full == full,"kept past its lifetime, its lifetime and form not changed");
   check(fakeradiod_get(fr,X + 1).lifetime <= 3,"its lifetime still its owner's");
   chanctl_release(ctl,X + 1);
@@ -190,7 +191,7 @@ static void scenario(void){
   }
   check(r == -1 && err == ENOENT,"ours is reported gone");
   check(fakeradiod_get(fr,X).commands == sent && fakeradiod_get(fr,X).samprate == 24000 && fakeradiod_get(fr,X).lifetime == 0,"and the user's, now on its SSRC, sent nothing");
-  check(chanctl_ssrc(ctl,F,&Iq) == X + 1 && keep(ctl,X + 1,300,2) == 0 && fakeradiod_get(fr,X + 1).samprate == 19200,"asked for again beside it");
+  check(chanctl_ssrc(ctl,F,&Iq) == X + 1 && keep(ctl,X + 1,300,2) >= 0 && fakeradiod_get(fr,X + 1).samprate == 19200,"asked for again beside it");
   // and again, with nothing in the way this time, after an outage
   fakeradiod_down(fr);
   for(int i=0; i < 80; i++){
@@ -200,7 +201,7 @@ static void scenario(void){
   check(!chanctl_ready(ctl),"radiod gone for 4 s: its channels not known");
   sent = fakeradiod_get(fr,X + 1).commands;
   fakeradiod_up(fr);
-  check(keep(ctl,X + 1,3000,2) == 0 && fakeradiod_get(fr,X + 1).there && fakeradiod_get(fr,X + 1).samprate == 19200,"back: ours is made again by asking on");
+  check(keep(ctl,X + 1,3000,2) >= 0 && fakeradiod_get(fr,X + 1).there && fakeradiod_get(fr,X + 1).samprate == 19200,"back: ours is made again by asking on");
   check(fakeradiod_get(fr,X + 1).full >= 1 && fakeradiod_get(fr,X + 1).commands > sent,"with a request in full");
   fakeradiod_add(fr,X + 1,F + 100e3,&Fm,USER,5); // someone else takes it, by a command of their own
   ms(100);
