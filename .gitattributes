@@ -1,0 +1,2 @@
+# git archive (and so a tarball from a hosting site) writes the commit into this
+VERSION export-subst

@@ -32,6 +32,7 @@
 #include "defaults.h"
 #include "chanctl.h"
 #include "iqinput.h"
+#include "version.h"
 #include "p25audio.h"
 #include "nxdnaudio.h"
 #include "nxdnframe.h"
@@ -418,7 +419,7 @@ int main(int argc,char *argv[]){
       Verbose++;
       break;
     case 'V':
-      VERSION();
+      print_version("nxdnd");
       exit(EX_OK);
     case 'x':
       Ndeny = parse_talkgroups(Deny,Ndeny,optarg);

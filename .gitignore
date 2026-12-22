@@ -6,5 +6,6 @@ src/p25d
 src/dmrd
 src/nxdnd
 src/vocoder.id
+src/version.id
 service/*.service
 tests/bin/

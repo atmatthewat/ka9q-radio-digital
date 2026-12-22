@@ -32,6 +32,7 @@
 #include "defaults.h"
 #include "chanctl.h"
 #include "iqinput.h"
+#include "version.h"
 #include "p25p1.h"
 #include "p25p2.h"
 #include "p25p2mac.h"
@@ -566,7 +567,7 @@ int main(int argc,char *argv[]){
       Verbose++;
       break;
     case 'V':
-      VERSION();
+      print_version("p25d");
       exit(EX_OK);
     default:
       usage();

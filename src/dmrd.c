@@ -38,6 +38,7 @@
 #include "dmrpacket.h"
 #include "chanctl.h"
 #include "iqinput.h"
+#include "version.h"
 
 // Theory of operation
 //
@@ -389,7 +390,7 @@ int main(int argc,char *argv[]){
       Verbose++;
       break;
     case 'V':
-      VERSION();
+      print_version("dmrd");
       exit(EX_OK);
     default:
       usage();

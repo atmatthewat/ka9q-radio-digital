@@ -9,8 +9,8 @@ include $(TOP)/ka9q.mk
 DAEMONS = p25d dmrd nxdnd
 
 ## libraries
-# shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests
-LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o
+# shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests, -V
+LIBDIGITAL = iqinput.o dsync.o dfec.o rs63.o chanctl.o version.o
 # P25 Phase 1 and Phase 2; p25audio.o (voice output and the vocoder) and the AMBE+2 and IMBE
 # channel decoders are used by the other modes too
 LIBP25 = p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o p25audio.o \
@@ -55,6 +55,18 @@ endif
 vocoder.o: $(VOCODER_SRC) vocoder.id $(KA9Q_HEADERS)
 	$(CC) -iquote $(TOP)/src $(CPPFLAGS) $(VOCODER_CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
+# What -V says: git's description of this tree and its commit's date, if this directory is a git checkout
+# of its own; else the VERSION file, once git archive has filled it in; else "unknown". version.id holds
+# it, and is rewritten when it changes, so that version.o is made again
+VERSION_ID := $(shell if test -e $(TOP)/.git && git -C $(TOP) rev-parse -q --verify HEAD >/dev/null 2>&1; \
+	then git -C $(TOP) describe --always --dirty --tags; git -C $(TOP) log -1 --format='(%cs)'; \
+	else grep -v Format $(TOP)/VERSION 2>/dev/null || echo unknown; fi)
+ifneq ($(shell cat version.id 2>/dev/null),$(VERSION_ID))
+  $(shell echo '$(VERSION_ID)' > version.id)
+endif
+version.o: version.c version.id $(KA9Q_HEADERS)
+	$(CC) $(CPPFLAGS) -DDIGITAL_VERSION='"$(VERSION_ID)"' $(CFLAGS) -c -o $@ $<
+
 install: all
 	install -d -m 0755 $(DESTDIR)$(sbindir)
 	install -m 0755 $(DAEMONS) $(DESTDIR)$(sbindir)
@@ -63,7 +75,7 @@ uninstall:
 	rm -f $(addprefix $(DESTDIR)$(sbindir)/,$(DAEMONS))
 
 clean:
-	rm -f *.o *.a *.d $(DAEMONS) vocoder.id
+	rm -f *.o *.a *.d $(DAEMONS) vocoder.id version.id
 
 # keep all .o files
 .SECONDARY:
