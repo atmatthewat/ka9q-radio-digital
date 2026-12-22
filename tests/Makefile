@@ -28,7 +28,7 @@ ARGS_p25-framertest := 20000000 100000
 # following policy (dmrd.c included)
 DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_crc follows csbk_pf \
 	options_init pktencode residual_age readacross readacross_call ta_fid skew seqtable seqthreads \
-	policy timeslots probe_purpose ownstream csbkfix attach learn unit
+	policy timeslots probe_purpose ownstream csbkfix mbcsource attach learn unit
 
 # nxdn/: the tracker, talker aliases, and the receiver on signals from a generator written from
 # the NXDN specification (nxdngen.c)
