@@ -11,8 +11,8 @@ which *monitor* plays and *pcmrecord* records. There is one daemon per mode:
   Hytera, with voting between repeaters that carry the same call
 - **nxdnd**: NXDN (TS 1-A), 4800 and 9600 bps, conventional and Type-C trunked
 
-Encrypted voice is never decoded; encrypted calls are logged. Recording and uploading are left to other
-tools (*pcmrecord*, for one). More digital modes may follow.
+Recording and uploading are left to other tools (*pcmrecord*, for one). More digital modes may follow,
+each as a daemon of its own.
 
 The daemons install alongside ka9q-radio and use its conventions: the `radio` user, `/etc/radio`,
 systemd template units named after the input group, and ka9q-radio's own status and RTP formats.
@@ -139,6 +139,16 @@ Play the speech with ka9q-radio's `monitor p25-pcm.local`, or record it with `pc
 - [docs/dmrd.md](docs/dmrd.md): the same for DMR, with sites files, voting and the packet data stream
 - [docs/nxdnd.md](docs/nxdnd.md): the same for NXDN
 - the man pages `p25d(8)`, `dmrd(8)` and `nxdnd(8)` (in `docs/`)
+
+## Stability
+
+The log lines, the metadata and the vocoder frame and packet data streams are documented, but until a
+version 1.0 they may change from one version to the next. [CHANGES.md](CHANGES.md) says what changed.
+
+## Contributing
+
+Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) says what a change or a new mode
+needs.
 
 ## Licence and credits
 
