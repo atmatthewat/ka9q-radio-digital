@@ -262,7 +262,8 @@ synthesises voiced speech as the standards describe, but it takes shortcuts
 (checked for IMBE in mbelib 1.3.0): unvoiced bands are made from a few
 random-phase sinusoids and a little noise instead of shaped white noise, which
 is the audible difference; the standard's adaptive smoothing at high error
-rates is absent; silence frames are not treated as such; and it uses the C
+rates is absent; silence frames are not treated as such (p25d treats them as
+repeats); and it uses the C
 library's rand(), so its output is not repeatable bit for bit. p25d applies
 the standard's frame repeat and mute rules itself, whatever the back end. The
 vocoder is called through that interface, so a complete implementation can
