@@ -52,6 +52,14 @@
 // other. A duplicate assignment, which tells latecomers of a call that is on, moves nothing. The rule
 // is sdrtrunk's (GPL-3, Copyright Dennis Sheirer; NXDNTrafficChannelManager.java).
 //
+// Lone frames. The receiver proves a frame lock by one CRC of 12 bits, which noise passes once in two or three
+// hours on an idle channel, and then delivers a frame: a header or voice of nobody's. So on a channel
+// with no call, a frame that doesn't name one (no VCALL, nor part of a talker's alias) starts none; the next frame does, if it comes within
+// NXDN_TRUNK_TX_GAP and with the lock kept (continues()). Nothing is held back for it: the voice of that first
+// frame, 80 ms at most, is not heard. That is lost only on coming into the middle of a transmission, since
+// one heard from its beginning is named by its header. (That such frames made calls was found on the
+// air by the author's other NXDN receiver, which holds the voice until the second frame.)
+//
 // Transmissions. A call is a series of transmissions (1-A 4.3.2, 1-B 4.1.3): a header frame (the
 // non-superframe SACCH with two FACCH1s, carrying VCALL), superframes of voice whose SACCHs together
 // carry a message every four frames, and an end frame carrying TX_REL. A transmission begins at a
@@ -141,6 +149,10 @@ struct nxdn_trunk {
   struct nxdn_trunk_site site;
   struct entry calls[NXDN_TRUNK_MAX_CALLS];
   struct memory memory[NXDN_TRUNK_MAX_ENCRYPTED];
+  struct {
+    uint64_t freq_hz;         // 0: free
+    int64_t when;
+  } lone[NXDN_TRUNK_MAX_CALLS]; // channels with no call whose last frame named none
   uint32_t next_id;
   struct nxdn_trunk_label label;
   uint64_t control_hz;
@@ -909,6 +921,26 @@ static struct entry *traffic_call(struct nxdn_trunk *t,uint64_t freq_hz,int64_t 
   return en;
 }
 
+// A frame that names no call, on a channel that has none: does it follow another? If not it is remembered,
+// for the next (see "Lone frames")
+static bool continues(struct nxdn_trunk *t,uint64_t freq_hz,int64_t now){
+  int slot = 0;
+  for(int i=0; i < NXDN_TRUNK_MAX_CALLS; i++){
+    if(t->lone[i].freq_hz == freq_hz){
+      bool const recent = now - t->lone[i].when <= NXDN_TRUNK_TX_GAP;
+      t->lone[i].when = now;
+      if(recent)
+	t->lone[i].freq_hz = 0;
+      return recent;
+    }
+    if(t->lone[slot].freq_hz != 0 && (t->lone[i].freq_hz == 0 || t->lone[i].when < t->lone[slot].when))
+      slot = i; // a free one, or the oldest
+  }
+  t->lone[slot].freq_hz = freq_hz;
+  t->lone[slot].when = now;
+  return false;
+}
+
 // A VCALL heard on the traffic channel: identity and encryption
 static struct entry *vcall(struct nxdn_trunk *t,struct entry *en,uint64_t freq_hz,struct nxdn_msg const *m,bool header,int64_t now){
   struct nxdn_call const *call = &m->call;
@@ -994,9 +1026,11 @@ int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_f
   memset(&t->label,0,sizeof t->label);
   struct entry *en = find_freq(t,freq_hz);
   bool const voice = f->voice[0] || f->voice[1];
-  bool release = false, disc = false;
+  bool release = false, disc = false, named = false;
   for(int i=0; i < f->nmsgs; i++){
     enum nxdn_msg_type const type = f->msgs[i]->type;
+    struct nxdn_alias_part part;
+    named = named || (type == NXDN_MSG_VCALL && f->msgs[i]->call.valid) || nxdn_alias_part_of(f->msgs[i],&part);
     release = release || type == NXDN_MSG_TX_REL || type == NXDN_MSG_TX_REL_EX;
     disc = disc || type == NXDN_MSG_DISC;
   }
@@ -1011,7 +1045,7 @@ int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_f
   case NXDN_KIND_SACCH_SINGLE:
     // a header begins a transmission; the same framing carries the end (TX_REL)
     if(!release){
-      if(en == NULL)
+      if(en == NULL && (named || continues(t,freq_hz,now)))
 	en = traffic_call(t,freq_hz,now);
       if(en != NULL)
 	begin_transmission(en,now);
@@ -1022,7 +1056,7 @@ int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_f
     if(en != NULL && en->c.in_transmission && en->have_number && f->number > en->last_number + NXDN_LOSS_FRAMES)
       end_transmission(en); // too many frames lost: whatever follows is another
     if(voice || f->nmsgs > 0){
-      if(en == NULL)
+      if(en == NULL && (named || continues(t,freq_hz,now)))
 	en = traffic_call(t,freq_hz,now);
       if(en != NULL && !en->c.in_transmission)
 	begin_transmission(en,now); // late entry
@@ -1091,6 +1125,9 @@ int nxdn_trunk_traffic(struct nxdn_trunk *t,uint64_t freq_hz,struct nxdn_trunk_f
 
 void nxdn_trunk_signal_lost(struct nxdn_trunk *t,uint64_t freq_hz,int64_t now){
   begin(t,now);
+  for(int i=0; i < NXDN_TRUNK_MAX_CALLS; i++)
+    if(t->lone[i].freq_hz == freq_hz)
+      t->lone[i].freq_hz = 0;
   struct entry *en = find_freq(t,freq_hz);
   if(en != NULL){
     end_transmission(en);

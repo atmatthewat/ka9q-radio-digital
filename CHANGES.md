@@ -13,6 +13,8 @@ version 1.0 these may change from one version to the next.
   SSRC is another channel; not asking for it again** is no longer logged: another SSRC is used.
 - *p25d* with **-H forever** (new) logs a kept voice channel as **kept for good**, in place of **kept for** a number
   of seconds.
+- *nxdnd*: a single frame that names nobody, on a channel with no call, no longer starts one. Noise makes such
+  a frame now and then, and it was logged as a **CALL_START** with **tg=0**. The next frame starts the call.
 - *nxdnd*: a call granted on a second channel is logged as moved there (**CALL_UPDATE** ... **moved**) only when
   nothing had been heard of it and its grants had only just begun. Otherwise it is another call, with a
   **CALL_START** of its own.

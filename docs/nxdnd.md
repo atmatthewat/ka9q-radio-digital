@@ -82,6 +82,8 @@ Mon 21 Dec 2026 22:48:18.910000 UTC ssrc 770256 770.256250 MHz Test/1 call 1 CAL
 
 **CALL_START**, **CALL_UPDATE**, **CALL_TALKER**, **CALL_ALIAS** and **CALL_END** follow a call; its number is unique within the site. *follow* means that it is received and may be heard, *not followed* gives the reason. Other lines report the site, its neighbours, and its control channel being found or lost. With **-v** each control and traffic channel message is logged too, one that repeats at most once a minute, and each channel's status.
 
+Noise on an idle channel passes for an NXDN frame once in a few hours. One such frame starts no call and is not heard; a transmission whose beginning was missed is therefore taken up at its second frame, 80 ms later at most.
+
 ## Not done, and not tested
 
 - Type-D trunking (no control channel).

@@ -229,7 +229,8 @@ static void missed_header(void){
   struct nxdn_trunk *t = make(NULL);
   site(t,0);
   int64_t now = 100 * MS;
-  CHECK(voice(t,851012500,now) == NXDN_TRUNK_VOICE_CLEAR,"voice with no call: clear, as the rule has it");
+  CHECK(voice(t,851012500,now - 40 * MS) == NXDN_TRUNK_VOICE_NONE,"one frame of voice with no call: may be noise, not heard");
+  CHECK(voice(t,851012500,now) == NXDN_TRUNK_VOICE_CLEAR,"the next: a call, clear, as the rule has it");
   struct nxdn_trunk_event const *e = last(NXDN_TRUNK_CALL_START);
   CHECK(e != NULL && (e->flags & NXDN_TRUNK_F_TRAFFIC) && (e->flags & NXDN_TRUNK_F_FOLLOW) && e->destination == 0,"START from the traffic channel");
   uint32_t const id = e ? e->call_id : 0;
@@ -712,6 +713,51 @@ static void conversation(void){
   delete_nxdn_trunk(t);
 }
 
+// What noise makes of a false frame lock: one frame that names nobody
+static void lone_frames(void){
+  printf("lone frames\n");
+  struct nxdn_trunk *t = make(NULL);
+  site(t,0);
+  uint64_t const hz = 851012500;
+  enum nxdn_kind const kinds[] = { NXDN_KIND_SACCH_SUPERFRAME, NXDN_KIND_SACCH_SINGLE, NXDN_KIND_SACCH_IDLE };
+  struct nxdn_msg unknown;
+  memset(&unknown,0,sizeof unknown);
+  unknown.rf = NXDN_RF_TRAFFIC;
+  clear_events();
+  int64_t now = 0;
+  for(int k=0; k < 6; k++){
+    now += 600 * S;
+    CHECK(frame(t,hz,kinds[k % 3],k % 3 == 0,k < 3 ? NULL : &unknown,NULL,now) == NXDN_TRUNK_VOICE_NONE,"a lone frame (%s): no voice",nxdn_kind_name(kinds[k % 3]));
+    if(k % 2 == 0) // the lock lost, or just nothing more
+      nxdn_trunk_signal_lost(t,hz,now + 400 * MS);
+    nxdn_trunk_tick(t,now + 10 * S);
+  }
+  CHECK(count(NXDN_TRUNK_CALL_START) == 0 && count(NXDN_TRUNK_CALL_END) == 0,"and no call");
+  // after the end of a call, too
+  now += 600 * S;
+  struct nxdn_msg const v = vcall_msg(4660,200,0,0),disc = simple(NXDN_MSG_DISC,4660,200);
+  header(t,hz,&v,now);
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && last(NXDN_TRUNK_CALL_START)->destination == 200,"a header with its VCALL starts a call at once");
+  frame(t,hz,NXDN_KIND_SACCH_SINGLE,false,&disc,&disc,now + 200 * MS);
+  voice(t,hz,now + 240 * MS);
+  nxdn_trunk_tick(t,now + 10 * S);
+  CHECK(count(NXDN_TRUNK_CALL_START) == 1 && count(NXDN_TRUNK_CALL_END) == 1,"a frame after its DISC starts no other");
+  // two in a row are a transmission, on whichever channel; one on each of two channels is not
+  clear_events();
+  now += 600 * S;
+  voice(t,hz,now);
+  voice(t,851512500,now + 40 * MS);
+  CHECK(nevents == 0,"one frame on each of two channels: none");
+  CHECK(voice(t,hz,now + 80 * MS) == NXDN_TRUNK_VOICE_CLEAR && count(NXDN_TRUNK_CALL_START) == 1,"the next on the first: a call");
+  nxdn_trunk_signal_lost(t,851512500,now + 100 * MS);
+  CHECK(voice(t,851512500,now + 120 * MS) == NXDN_TRUNK_VOICE_NONE,"on the second after its lock was lost: a first again");
+  CHECK(voice(t,851512500,now + 160 * MS) == NXDN_TRUNK_VOICE_CLEAR && count(NXDN_TRUNK_CALL_START) == 2,"and its next: a call");
+  // a gap inside a call costs nothing: the call is there
+  nxdn_trunk_signal_lost(t,hz,now + 200 * MS);
+  CHECK(voice(t,hz,now + 1000 * MS) == NXDN_TRUNK_VOICE_CLEAR,"the first frame after a gap in a call is heard");
+  delete_nxdn_trunk(t);
+}
+
 static void policy(void){
   printf("policy\n");
   uint16_t const allow[] = { 200, 201 }, deny[] = { 201 };
@@ -823,6 +869,7 @@ static void site_and_control(void){
   nxdn_trunk_control(t,&s,17 * S);
   CHECK(last(NXDN_TRUNK_CONTROL) && !(last(NXDN_TRUNK_CONTROL)->flags & NXDN_TRUNK_F_LOST),"and acquired again");
   // a call on the control channel (composite control channel): its frames are traffic there
+  voice(t,852262500,18 * S - 40 * MS);
   CHECK(voice(t,852262500,18 * S) == NXDN_TRUNK_VOICE_CLEAR,"a call on the composite control channel");
   // the control offset is seeded into granted channels
   nxdn_trunk_set_control(t,852262500,-312.5f);
@@ -942,6 +989,7 @@ int main(int argc,char **argv){
   ends_and_moves();
   moves();
   conversation();
+  lone_frames();
   policy();
   site_and_control();
   aliases();
