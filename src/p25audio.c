@@ -224,8 +224,7 @@ static void mute(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME]){
 // were split off, kept as they were: the frame is always decoded; an erasure or tone frame
 // (VOCODER_SILENCE) is silence and a reset; otherwise it is repeated when errs2 > 3, and muted
 // (silence and a reset) after Max_repeats repeats in a row. A lost frame is the last one again with
-// errs2 4. A frame muted, or silent, is reported as speech: mbelib's repeat count, from which this
-// was reported, is cleared by its reset
+// errs2 4
 static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int errs,int errs2){
   if(bits != NULL){
     for(int i=0; i < P25P2_AMBE_INFO_BITS; i++)
@@ -238,7 +237,7 @@ static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FR
   if(take == VOCODER_SILENCE){
     v->repeats = 0;
     mute(v,pcm);
-    return P25_VOICE_SPEECH;
+    return P25_VOICE_MUTED;
   }
   bool const repeat = take != VOCODER_PARAMS || errs2 > Ambe_repeat_errors;
   if(repeat)
@@ -248,7 +247,7 @@ static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FR
   if(v->repeats > Max_repeats){
     v->repeats = 0;
     mute(v,pcm);
-    return P25_VOICE_SPEECH;
+    return P25_VOICE_MUTED;
   }
   vocoder_synth(v->back,pcm,repeat);
   return repeat ? P25_VOICE_REPEAT : P25_VOICE_SPEECH;

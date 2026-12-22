@@ -20,7 +20,7 @@ enum {
 enum p25_voice {
   P25_VOICE_SPEECH = 0,    // synthesized from the frame
   P25_VOICE_REPEAT,        // the previous frame's parameters repeated (errors, or the frame was lost)
-  P25_VOICE_MUTED,         // silence: error rate too high, or too many repeats in a row
+  P25_VOICE_MUTED,         // silence: error rate too high, too many repeats in a row, or an AMBE+2 erasure or tone frame
 };
 
 // Voice codecs

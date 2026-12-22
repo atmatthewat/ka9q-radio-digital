@@ -161,7 +161,32 @@ static void phase2(void){
   struct p25_audio_stats s;
   p25_audio_get_stats(a,&s);
   check("phase 2, AMBE+2",(int)s.packets);
+  bool const counted = s.frames == 8 && s.repeats == 1 && s.muted == 1;
+  printf("%s its counts: %d frames, %d repeated, %d muted\n",counted ? "ok  " : "FAIL",(int)s.frames,(int)s.repeats,(int)s.muted);
+  Fails += !counted;
   p25_audio_destroy(a);
+}
+
+// What is reported of lost AMBE+2 frames: three repeats, then muted, which starts the count again
+static void lost_ambe(void){
+  static enum p25_voice const Want_lost[] = { P25_VOICE_SPEECH, P25_VOICE_REPEAT, P25_VOICE_REPEAT, P25_VOICE_REPEAT,
+    P25_VOICE_MUTED, P25_VOICE_REPEAT };
+  struct p25_vocoder *v = p25_vocoder_create(P25_CODEC_AMBE2);
+  if(v == NULL){
+    printf("FAIL lost AMBE+2 frames: no vocoder\n");
+    Fails++;
+    return;
+  }
+  uint8_t bits[P25P2_AMBE_INFO_BITS] = {0};
+  set_id(bits,0x4242);
+  bool ok = true;
+  for(size_t i=0; i < sizeof Want_lost / sizeof Want_lost[0]; i++){
+    int16_t pcm[P25_AUDIO_FRAME];
+    ok &= p25_vocoder_decode(v,pcm,i == 0 ? bits : NULL,0,0) == Want_lost[i];
+  }
+  printf("%s lost AMBE+2 frames: repeated three times, then muted\n",ok ? "ok  " : "FAIL");
+  Fails += !ok;
+  p25_vocoder_destroy(v);
 }
 
 int main(void){
@@ -177,6 +202,7 @@ int main(void){
   G.status.ss_family = AF_INET;
   phase1();
   phase2();
+  lost_ambe();
   printf("%s\n",Fails == 0 ? "ALL PASS" : "FAILED");
   return Fails != 0;
 }
