@@ -21,7 +21,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "import.h"
 #include "timing.h"
 #include "defaults.h"
@@ -218,28 +218,27 @@ static void process_status(int fd){
     return;
 
   // Decode directly into the session's copy, since not every parameter is in every status message
-  decode_radio_status(&sp->frontend,&sp->chan,buffer+1,length-1);
-  sp->frontend.description[sizeof sp->frontend.description - 1] = '\0';
+  decode_client_status(&sp->status,buffer+1,length-1);
   sp->last_status = gps_time_ns();
 
   // Cache this sender's payload type for the data path
-  int const type = sp->chan.output.rtp.type & 0x7f;
-  sp->pt_table[type].encoding = sp->chan.output.encoding;
-  sp->pt_table[type].samprate = sp->chan.output.samprate;
-  sp->pt_table[type].channels = sp->chan.output.channels;
+  int const type = sp->status.rtp_pt & 0x7f;
+  sp->pt_table[type].encoding = sp->status.output_encoding;
+  sp->pt_table[type].samprate = sp->status.output_samprate;
+  sp->pt_table[type].channels = sp->status.output_channels;
   if(Iq_input.status != NULL)
     Iq_input.status(sp);
 
   if(new_session && Verbose)
     session_event(sp,0,"new channel: %s, %'d Hz, %d channels, %s, %s demod, filter %+.0f to %+.0f Hz, agc %s, from %s",
-		  sp->frontend.description,sp->chan.output.samprate,sp->chan.output.channels,
-		  encoding_string(sp->chan.output.encoding),demod_name_from_type(sp->chan.demod_type),
-		  sp->chan.filter.min_IF,sp->chan.filter.max_IF,sp->chan.linear.agc ? "on" : "off",
+		  sp->status.description,sp->status.output_samprate,sp->status.output_channels,
+		  encoding_string(sp->status.output_encoding),demod_name_from_type(sp->status.demod_type),
+		  sp->status.low_edge,sp->status.high_edge,sp->status.agc_enable ? "on" : "off",
 		  formatsock(&sender,false));
 
-  if(!sp->warned && (sp->chan.output.channels != 2 || iq_sample_size(sp->chan.output.encoding) == 0)){
+  if(!sp->warned && (sp->status.output_channels != 2 || iq_sample_size(sp->status.output_encoding) == 0)){
     session_event(sp,0,"can't decode: need 2 channels (I/Q) of s16le, s16be, f32le or f32be; stream is %d channels %s",
-		  sp->chan.output.channels,encoding_string(sp->chan.output.encoding));
+		  sp->status.output_channels,encoding_string(sp->status.output_encoding));
     sp->warned = true;
   }
 }
@@ -421,11 +420,11 @@ static struct block *new_block(struct session const *sp,int count,uint32_t times
   bp->timestamp = timestamp;
   bp->marker = false;
   bp->samprate = sp->samprate;
-  bp->frequency = sp->chan.tune.freq;
-  bp->bb_power = sp->chan.sig.bb_power;
-  bp->n0 = sp->chan.sig.n0;
-  bp->low = sp->chan.filter.min_IF;
-  bp->high = sp->chan.filter.max_IF;
+  bp->frequency = sp->status.radio_frequency;
+  bp->bb_power = client_status_has(&sp->status,BASEBAND_POWER) ? dB2power(sp->status.baseband_power) : 0;
+  bp->n0 = client_status_has(&sp->status,NOISE_DENSITY) ? dB2power(sp->status.noise_density) : 0;
+  bp->low = sp->status.low_edge;
+  bp->high = sp->status.high_edge;
   bp->time = session_time(sp,timestamp);
   bp->count = count;
   return bp;
@@ -461,12 +460,12 @@ static void enqueue_block(struct session *sp,struct block *bp){
 // answering the request still has the first. Going by it would put the channel ahead by a fraction of
 // radiod's uptime (seconds, or hours) until the next status, and time out every call on it
 static int64_t session_time(struct session const *sp,uint32_t timestamp){
-  if(sp->chan.clocktime == 0 || sp->samprate <= 0)
+  if(sp->status.gps_time == 0 || sp->samprate <= 0)
     return 0;
-  int64_t const since = (int64_t)BILLION * (int32_t)(timestamp - sp->chan.output.time_snap) / sp->samprate;
+  int64_t const since = (int64_t)BILLION * (int32_t)(timestamp - sp->status.rtp_timesnap) / sp->samprate;
   if(llabs(since - (gps_time_ns() - sp->last_status)) > Max_clock_error)
     return 0;
-  return sp->chan.clocktime + since;
+  return sp->status.gps_time + since;
 }
 
 // Walk through session list, close idle ones
@@ -716,6 +715,6 @@ void log_event(uint32_t ssrc,double frequency,int64_t when,char const *fmt,va_li
 void session_event(struct session const *sp,int64_t when,char const *fmt,...){
   va_list ap;
   va_start(ap,fmt);
-  log_event(sp->ssrc,sp->chan.tune.freq,when,fmt,ap);
+  log_event(sp->ssrc,sp->status.radio_frequency,when,fmt,ap);
   va_end(ap);
 }

@@ -14,7 +14,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "chanctl.h"
 #include "fakeradiod.h"
 
@@ -83,16 +83,15 @@ static struct chanctl *Shown;
 static pthread_mutex_t Shown_mutex = PTHREAD_MUTEX_INITIALIZER;
 static void *reader(void *arg){
   int const fd = *(int *)arg;
-  static struct frontend fe;
-  static chan_t chan;
+  static struct client_status chan;
   for(;;){
     uint8_t buffer[PKTSIZE];
     ssize_t const n = recv(fd,buffer,sizeof buffer,0);
     if(n < 3 || buffer[0] != STATUS)
       continue;
-    decode_radio_status(&fe,&chan,buffer + 1,(int)n - 1);
+    decode_client_status(&chan,buffer + 1,(int)n - 1);
     pthread_mutex_lock(&Shown_mutex);
-    chanctl_observe(Shown,&fe,&chan);
+    chanctl_observe(Shown,&chan);
     pthread_mutex_unlock(&Shown_mutex);
   }
   return NULL;

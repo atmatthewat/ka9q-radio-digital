@@ -17,7 +17,7 @@
 
 #include "multicast.h"
 #include "rtp.h"
-#include "radio.h"
+#include "client_status.h"
 
 #define IQ_MAX_MCAST 20   // Maximum number of input groups
 #define IQ_RESEQ 32       // Resequencing queue, packets. radiod sends one to three packets per 20 ms block
@@ -48,8 +48,7 @@ struct session {
   uint32_t receiver;              // unique among sessions, where the SSRC may not be: two radiods may send one
 
   // From the status stream. Written and read only by the input thread
-  chan_t chan;
-  struct frontend frontend;
+  struct client_status status;
   struct pt_table pt_table[128]; // This sender's payload types, learned from its status
   int samprate;                  // of the stream being fed to the decoder
   bool warned;                   // Unusable stream already reported
@@ -99,7 +98,7 @@ struct iq_input {
   // takes blocks with iq_next_block() until there are no more, frees each, and returns
   void *(*decode)(void *);
   // The rest are called on the input thread, and may be NULL
-  void (*status)(struct session *sp);  // a status packet has been read into sp->chan and sp->frontend
+  void (*status)(struct session *sp);  // a status packet has been read into sp->status
   void (*scan)(int64_t now);           // before each look through the sessions
   char const *(*expired)(struct session const *sp,int64_t now); // why to close a session early, or NULL
   void (*started)(struct session *sp); // its decode thread has been started

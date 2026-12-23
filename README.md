@@ -19,9 +19,10 @@ systemd template units named after the input group, and ka9q-radio's own status 
 
 ## What it needs
 
-- **ka9q-radio**, built or installed: the headers and the libraries `libstatus.a`, `libdsp.a` and
-  `libradio.a`, and its build dependencies (iniparser, opus and fftw headers, because `radio.h` includes
-  them; libbsd on Linux).
+- **ka9q-radio** of 2026-12-23 or later, built or installed: the headers and the libraries `libstatus.a`,
+  `libdsp.a` and `libradio.a`, and what those need (iniparser, opus and fftw; libbsd on Linux). The date is
+  when `client_status.h` came in, which the decoders read *radiod*'s status with; the build says so when
+  ka9q-radio is older.
 - A vocoder, optional: the IMBE and AMBE+2 speech decoding, a back end chosen at build time (see
   [The vocoder](#the-vocoder)). The default is **mbelib** (https://github.com/szechyjs/mbelib) when its
   header `mbelib.h` is found. Without a vocoder the daemons still decode and log everything, and *p25d*
@@ -40,9 +41,9 @@ Next to a ka9q-radio source checkout (the default looks for `../ka9q-radio`):
 
 ka9q-radio's libraries are made in its tree, by its own makefile, if they are not there yet.
 
-Against an installed ka9q-radio that provides `ka9q-radio.pc` (its development files), nothing has to be
-said: when `pkg-config ka9q-radio` works and `KA9Q_RADIO` is not given, the headers, libraries and install
-directories come from there.
+Against an installed ka9q-radio that provides `ka9q-radio.pc` (its development files: `make install`
+there, or its `ka9q-radio-dev` package), nothing has to be said: when `pkg-config ka9q-radio` works and
+`KA9Q_RADIO` is not given, the headers, libraries and install directories come from there.
 
     make
     make test

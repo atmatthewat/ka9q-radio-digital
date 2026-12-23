@@ -18,7 +18,7 @@
 #include "misc.h"
 #include "multicast.h"
 #include "rtp.h"
-#include "radio.h"
+#include "client_status.h"
 #include "config.h"
 #include "defaults.h"
 #include "iqinput.h"

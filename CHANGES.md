@@ -6,6 +6,8 @@ version 1.0 these may change from one version to the next.
 
 ## Not yet released
 
+- Building needs a ka9q-radio of 2026-12-23 or later. The decoders now read *radiod*'s status with its
+  `client_status.h` and no longer include `radio.h`. No log line, metadata or stream changes with this.
 - A followed call's voice channel no longer always has the frequency in kHz as its SSRC: where another
   channel of *radiod*'s has that number, on any group, it has the next free one, in the log lines and as the
   SSRC of the speech streams that take the channel's.

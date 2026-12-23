@@ -19,7 +19,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "chanctl.h"
 
 // Theory of operation
@@ -225,9 +225,9 @@ struct chanctl {
 
 static int64_t now_ns(void);
 static void *listener(void *arg);
-static void observe(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan,int64_t now);
-static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,chan_t const *chan,int64_t now);
-static void note_samples(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan,int64_t now);
+static void observe(struct chanctl *ctl,struct client_status const *st,int64_t now);
+static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,struct client_status const *st,int64_t now);
+static void note_samples(struct chanctl *ctl,struct client_status const *st,int64_t now);
 static uint64_t start_survey(struct chanctl *ctl,int64_t now);
 static void survey_tick(struct chanctl *ctl,int64_t now);
 static int ask(struct chanctl *ctl,uint32_t ssrc,double frequency,struct chanctl_format const *format,double lifetime,bool keep);
@@ -254,44 +254,43 @@ static int send_poll(struct chanctl *ctl,uint32_t ssrc);
 static int send_packet(struct chanctl *ctl,uint8_t const *buffer,size_t len);
 static int keep_alive(struct chanctl *ctl,struct entry *e,int64_t now);
 
-int chanctl_format(struct chanctl_format *format,struct frontend const *frontend,chan_t const *chan){
-  if(format == NULL || chan == NULL)
+int chanctl_format(struct chanctl_format *format,struct client_status const *st){
+  if(format == NULL || st == NULL)
     return -1;
-  (void)frontend; // nothing needed from it yet
   memset(format,0,sizeof *format);
-  if(chan->output.samprate <= 0 || (chan->output.channels != 1 && chan->output.channels != 2)
-     || (chan->output.dest_socket.ss_family != AF_INET && chan->output.dest_socket.ss_family != AF_INET6))
+  if(st->output_samprate <= 0 || (st->output_channels != 1 && st->output_channels != 2)
+     || (st->output_data_dest_socket.ss_family != AF_INET && st->output_data_dest_socket.ss_family != AF_INET6))
     return -1;
 
-  // decode_status.c leaves gains as amplitude ratios and squelch levels as power ratios; commands take dB
-  format->demod_type = chan->demod_type;
-  format->samprate = chan->output.samprate;
-  format->channels = chan->output.channels;
-  format->encoding = chan->output.encoding;
-  format->low = chan->filter.min_IF;
-  format->high = chan->filter.max_IF;
-  format->kaiser_beta = chan->filter.kaiser_beta;
-  format->filter2 = chan->filter2.blocking;
-  format->shift = chan->tune.shift;
-  format->maxdelay = chan->output.maxdelay;
-  format->status_interval = chan->status.output_interval;
-  format->agc = chan->linear.agc;
-  format->gain = voltage2dB(chan->output.gain);
-  format->headroom = voltage2dB(chan->output.headroom);
-  format->hangtime = chan->linear.hangtime;
-  format->threshold = voltage2dB(chan->linear.threshold);
-  format->recovery_rate = voltage2dB(chan->linear.recovery_rate);
-  format->pll = chan->pll.enable;
-  format->pll_square = chan->pll.square;
-  format->pll_bw = chan->pll.loop_bw;
-  format->envelope = chan->linear.env;
-  format->isb = chan->filter2.out.isb;
-  format->snr_squelch = chan->squelch.snr_enable;
-  format->squelch_open = power2dB(chan->squelch.open);
-  format->squelch_close = power2dB(chan->squelch.close);
-  format->threshold_extend = chan->fm.threshold;
-  format->data = chan->output.dest_socket;
-  format->pt = chan->output.rtp.type;
+  // The status is in the units of the commands
+  format->demod_type = st->demod_type;
+  format->samprate = st->output_samprate;
+  format->channels = st->output_channels;
+  format->encoding = st->output_encoding;
+  format->low = st->low_edge;
+  format->high = st->high_edge;
+  format->kaiser_beta = st->kaiser_beta;
+  format->filter2 = st->filter2;
+  format->shift = st->shift_frequency;
+  format->maxdelay = st->maxdelay;
+  format->status_interval = st->status_interval;
+  format->agc = st->agc_enable;
+  format->gain = client_status_has(st,GAIN) ? st->gain : -INFINITY;
+  format->headroom = client_status_has(st,HEADROOM) ? st->headroom : -INFINITY;
+  format->hangtime = st->agc_hangtime;
+  format->threshold = client_status_has(st,AGC_THRESHOLD) ? st->agc_threshold : -INFINITY;
+  format->recovery_rate = client_status_has(st,AGC_RECOVERY_RATE) ? st->agc_recovery_rate : -INFINITY;
+  format->pll = st->pll_enable;
+  format->pll_square = st->pll_square;
+  format->pll_bw = st->pll_bw;
+  format->envelope = st->envelope;
+  format->isb = st->independent_sideband;
+  format->snr_squelch = st->snr_squelch;
+  format->squelch_open = client_status_has(st,SQUELCH_OPEN) ? st->squelch_open : -INFINITY;
+  format->squelch_close = client_status_has(st,SQUELCH_CLOSE) ? st->squelch_close : -INFINITY;
+  format->threshold_extend = st->thresh_extend;
+  format->data = st->output_data_dest_socket;
+  format->pt = st->rtp_pt;
   return 0;
 }
 
@@ -390,11 +389,11 @@ bool chanctl_ready(struct chanctl *ctl){
   return r;
 }
 
-void chanctl_observe(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan){
-  if(ctl == NULL || frontend == NULL || chan == NULL)
+void chanctl_observe(struct chanctl *ctl,struct client_status const *st){
+  if(ctl == NULL || st == NULL)
     return;
   pthread_mutex_lock(&ctl->mutex);
-  observe(ctl,frontend,chan,now_ns());
+  observe(ctl,st,now_ns());
   pthread_mutex_unlock(&ctl->mutex);
 }
 
@@ -698,10 +697,9 @@ static void arm_tick(struct chanctl *ctl,int64_t now){
 static void *listener(void *arg){
   struct chanctl * const ctl = arg;
   pthread_setname("chanctl");
-  struct frontend *frontend = calloc(1,sizeof *frontend);
-  chan_t *chan = calloc(1,sizeof *chan);
+  struct client_status *st = calloc(1,sizeof *st);
   uint8_t *buffer = malloc(PKTSIZE);
-  if(frontend == NULL || chan == NULL || buffer == NULL)
+  if(st == NULL || buffer == NULL)
     abort();
   struct pollfd pfd = { .fd = ctl->status_fd, .events = POLLIN };
   for(;;){
@@ -710,16 +708,15 @@ static void *listener(void *arg){
     bool const status = length >= 3 && buffer[0] == STATUS; // the commands go there too
     if(status){
       // Nothing carried over from the channel before: a status leaves out what doesn't apply
-      memset(frontend,0,sizeof *frontend);
-      memset(chan,0,sizeof *chan);
-      decode_radio_status(frontend,chan,buffer + 1,(int)length - 1);
+      memset(st,0,sizeof *st);
+      decode_client_status(st,buffer + 1,(int)length - 1);
     }
     pthread_mutex_lock(&ctl->mutex);
     bool const stop = ctl->stop;
     if(!stop){
       int64_t const now = now_ns();
       if(status)
-	observe(ctl,frontend,chan,now);
+	observe(ctl,st,now);
       survey_tick(ctl,now);
       arm_tick(ctl,now);
     }
@@ -728,8 +725,7 @@ static void *listener(void *arg){
       break;
   }
   FREE(buffer);
-  FREE(chan);
-  FREE(frontend);
+  FREE(st);
   return NULL;
 }
 
@@ -810,10 +806,10 @@ static void survey_tick(struct chanctl *ctl,int64_t now){
 // radiod counts its input samples from its start, and every channel's status has the count: one that has
 // gone back is a radiod started again. None of the channels we knew are there, or if they
 // are, they are not the ones we knew
-static void note_samples(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan,int64_t now){
-  if(frontend->samples <= 0 || frontend->samprate <= 0 || chan->demod_type == SPECT_DEMOD || chan->demod_type == SPECT2_DEMOD)
+static void note_samples(struct chanctl *ctl,struct client_status const *st,int64_t now){
+  if(st->input_samples <= 0 || st->input_samprate <= 0 || st->demod_type == SPECT_DEMOD || st->demod_type == SPECT2_DEMOD)
     return; // a channel that hasn't run yet, or a spectrum, whose count is that of the start of a long FFT
-  if((int64_t)frontend->samples < ctl->samples - (int64_t)frontend->samprate){
+  if((int64_t)st->input_samples < ctl->samples - (int64_t)st->input_samprate){
     while(ctl->seen != NULL){
       struct seen *s = ctl->seen;
       ctl->seen = s->next;
@@ -833,32 +829,32 @@ static void note_samples(struct chanctl *ctl,struct frontend const *frontend,cha
       }
     }
   }
-  if((int64_t)frontend->samples > ctl->samples)
-    ctl->samples = (int64_t)frontend->samples;
+  if((int64_t)st->input_samples > ctl->samples)
+    ctl->samples = (int64_t)st->input_samples;
 }
 
-static void observe(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan,int64_t now){
+static void observe(struct chanctl *ctl,struct client_status const *st,int64_t now){
   // Every status packet carries its radiod's command group (radio_status.c, STATUS_DEST_SOCKET);
   // ignore other radiods sharing the data group
-  if(address_match(&frontend->metadata_dest_socket,&ctl->radio) != 1
-     || getportnumber(&frontend->metadata_dest_socket) != getportnumber(&ctl->radio))
+  if(address_match(&st->status_dest_socket,&ctl->radio) != 1
+     || getportnumber(&st->status_dest_socket) != getportnumber(&ctl->radio))
     return;
   ctl->heard = now;
-  if(frontend->samprate > 0 && frontend->L > 0)
-    ctl->blocktime = (double)frontend->L / frontend->samprate; // as radio.c sets Blocktime
-  if(frontend->max_IF > frontend->min_IF && frontend->frequency > 0){
+  if(st->input_samprate > 0 && st->filter_blocksize > 0)
+    ctl->blocktime = (double)st->filter_blocksize / st->input_samprate; // as radio.c sets Blocktime
+  if(st->fe_high_edge > st->fe_low_edge && st->first_lo_frequency > 0){
     ctl->fe_known = true;
-    ctl->fe_frequency = frontend->frequency;
-    ctl->fe_min_IF = frontend->min_IF;
-    ctl->fe_max_IF = frontend->max_IF;
+    ctl->fe_frequency = st->first_lo_frequency;
+    ctl->fe_min_IF = st->fe_low_edge;
+    ctl->fe_max_IF = st->fe_high_edge;
   }
-  uint32_t const ssrc = chan->output.rtp.ssrc;
+  uint32_t const ssrc = st->output_ssrc;
   if(ssrc == 0 || ssrc == 0xffffffffu){
     if(ctl->surveying)
       ctl->answered = true;
     return; // front end only
   }
-  note_samples(ctl,frontend,chan,now);
+  note_samples(ctl,st,now);
 
   struct seen *s = find_seen(ctl,ssrc);
   if(s == NULL){
@@ -871,24 +867,24 @@ static void observe(struct chanctl *ctl,struct frontend const *frontend,chan_t c
   }
   if(ctl->surveying && s->when < ctl->survey_poll)
     ctl->survey_news = now;
-  s->frequency = chan->tune.freq;
-  s->have_format = (chanctl_format(&s->format,frontend,chan) == 0);
-  s->lifetime = chan->lifetime * ctl->blocktime;
-  s->tag = (uint32_t)chan->status.tag;
+  s->frequency = st->radio_frequency;
+  s->have_format = (chanctl_format(&s->format,st) == 0);
+  s->lifetime = st->lifetime * ctl->blocktime;
+  s->tag = st->command_tag;
   s->when = now;
   // A channel on its way out has no demodulator any more
-  bool const ending = (int)chan->demod_type < 0 || chan->demod_type >= N_DEMOD;
+  bool const ending = (int)st->demod_type < 0 || st->demod_type >= N_DEMOD;
   s->gone = ending;
   struct entry * const e = find_entry(ctl,ssrc);
   if(e != NULL)
-    observe_entry(ctl,e,s,chan,now);
+    observe_entry(ctl,e,s,st,now);
 }
 
 // What a status of an entry's SSRC says of the entry
-static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,chan_t const *chan,int64_t now){
+static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,struct client_status const *st,int64_t now){
   bool const same = s->have_format && same_form(e->frequency,&e->format,s->frequency,&s->format);
-  bool const ending = (int)chan->demod_type < 0 || chan->demod_type >= N_DEMOD;
-  bool const permanent = !ending && chan->lifetime <= 0;
+  bool const ending = (int)st->demod_type < 0 || st->demod_type >= N_DEMOD;
+  bool const permanent = !ending && st->lifetime <= 0;
   bool const our_command = our_tag(e,s->tag);
   // Not as we made it, nor by our doing: on another frequency or group
   bool const theirs = !our_command && (!s->have_format || fabs(e->frequency - s->frequency) >= 0.5
@@ -904,7 +900,7 @@ static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,cha
       return;
     }
     // Still running, and not yet told, or the last command it took was ours but not the release
-    if(!ending && chan->lifetime > 1
+    if(!ending && st->lifetime > 1
        && (e->armed == RELEASE || (our_command && s->tag != e->tag && e->release_tries < Release_tries && now - e->last_send >= Release_retry))){
       e->release_tries++;
       send_command(ctl,e,RELEASE,now);
@@ -962,7 +958,7 @@ static void observe_entry(struct chanctl *ctl,struct entry *e,struct seen *s,cha
   e->confirmed = now;
   if(e->state != CHANCTL_PENDING)
     return;
-  if(e->format.pt > 0 && chan->output.rtp.type != e->format.pt && e->pt_fixes < 2){
+  if(e->format.pt > 0 && st->rtp_pt != e->format.pt && e->pt_fixes < 2){
     // radiod skips the payload type update when a command also restarts the demodulator, as a new
     // channel's first command does when its sample rate differs from radiod's template
     // (radio_status.c decode_radio_commands() returns before it), so the stream keeps the template's type.

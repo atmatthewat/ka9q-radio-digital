@@ -26,7 +26,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "timing.h"
 #include "config.h"
 #include "defaults.h"
@@ -1030,7 +1030,7 @@ static uint64_t site_site_clock(void *arg){
 
 // The radiod a status packet came from: its command handle, and the format to ask for channels in
 static void observe_radio(struct session *sp){
-  struct sockaddr_storage const *control = &sp->frontend.metadata_dest_socket;
+  struct sockaddr_storage const *control = &sp->status.status_dest_socket;
   if(control->ss_family != AF_INET && control->ss_family != AF_INET6)
     return; // radiod's command address isn't known (yet)
   pthread_mutex_lock(&Ctl_mutex);
@@ -1053,10 +1053,10 @@ static void observe_radio(struct session *sp){
     }
   }
   if(r != NULL){
-    chanctl_observe(r->ctl,&sp->frontend,&sp->chan);
-    if(!r->have_format && !chanctl_ours(r->ctl,sp->ssrc) && sp->chan.output.channels == 2
-       && iq_sample_size(sp->chan.output.encoding) != 0)
-      r->have_format = chanctl_format(&r->format,&sp->frontend,&sp->chan) == 0;
+    chanctl_observe(r->ctl,&sp->status);
+    if(!r->have_format && !chanctl_ours(r->ctl,sp->ssrc) && sp->status.output_channels == 2
+       && iq_sample_size(sp->status.output_encoding) != 0)
+      r->have_format = chanctl_format(&r->format,&sp->status) == 0;
   }
   pthread_mutex_unlock(&Ctl_mutex);
 }

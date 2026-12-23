@@ -18,7 +18,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "timing.h"
 #include "fakeradiod.h"
 
@@ -29,7 +29,7 @@ static int const Samprate = 3840000;
 
 struct fchan {
   bool used;
-  chan_t chan;            // as decode_radio_status() leaves a status, which is also how a command reads
+  struct client_status chan; // as decode_client_status() leaves a status, which is also how a command reads
   int lifestart;          // blocks
   int timer;              // blocks to the answer to a poll of all, 0: none
   int interval;           // and to the next regular status
@@ -41,7 +41,7 @@ struct fakeradiod {
   bool stop,deaf,down;
   int in,out;
   struct sockaddr_storage status;
-  chan_t template;
+  struct client_status template;
   int64_t blocks;
   struct fchan chans[MAXCHAN];
   struct { uint32_t ssrc; int commands,full; } count[MAXCOUNT];
@@ -60,7 +60,7 @@ static void set_address(struct sockaddr_storage *ss,char const *addr,int port){
 
 static struct fchan *find(struct fakeradiod *fr,uint32_t ssrc){
   for(int i=0; i < MAXCHAN; i++)
-    if(fr->chans[i].used && fr->chans[i].chan.output.rtp.ssrc == ssrc)
+    if(fr->chans[i].used && fr->chans[i].chan.output_ssrc == ssrc)
       return &fr->chans[i];
   return NULL;
 }
@@ -72,7 +72,7 @@ static struct fchan *create(struct fakeradiod *fr,uint32_t ssrc){
     memset(f,0,sizeof *f);
     f->used = true;
     f->chan = fr->template;
-    f->chan.output.rtp.ssrc = ssrc;
+    f->chan.output_ssrc = ssrc;
     f->interval = 25;
     return f;
   }
@@ -84,7 +84,7 @@ static void send_status(struct fakeradiod *fr,struct fchan *f,bool own){
   uint8_t packet[PKTSIZE];
   uint8_t *bp = packet;
   *bp++ = STATUS;
-  encode_int32(&bp,OUTPUT_SSRC,f != NULL ? f->chan.output.rtp.ssrc : 0);
+  encode_int32(&bp,OUTPUT_SSRC,f != NULL ? f->chan.output_ssrc : 0);
   encode_int32(&bp,INPUT_SAMPRATE,Samprate);
   encode_double(&bp,FIRST_LO_FREQUENCY,460e6);
   encode_float(&bp,FE_LOW_EDGE,-400e6f); // everything is covered
@@ -92,27 +92,27 @@ static void send_status(struct fakeradiod *fr,struct fchan *f,bool own){
   encode_int32(&bp,FILTER_BLOCKSIZE,(int)lrint(Samprate * Block));
   encode_socket(&bp,STATUS_DEST_SOCKET,&fr->status);
   if(f != NULL){
-    chan_t const * const c = &f->chan;
-    encode_int64(&bp,COMMAND_TAG,c->status.tag);
+    struct client_status const * const c = &f->chan;
+    encode_int64(&bp,COMMAND_TAG,c->command_tag);
     encode_int32(&bp,LIFETIME,c->lifetime);
     encode_int64(&bp,INPUT_SAMPLES,fr->blocks * lrint(Samprate * Block));
-    encode_double(&bp,RADIO_FREQUENCY,c->tune.freq);
+    encode_double(&bp,RADIO_FREQUENCY,c->radio_frequency);
     encode_byte(&bp,DEMOD_TYPE,(uint8_t)c->demod_type);
-    encode_float(&bp,LOW_EDGE,c->filter.min_IF);
-    encode_float(&bp,HIGH_EDGE,c->filter.max_IF);
-    encode_int32(&bp,OUTPUT_SAMPRATE,c->output.samprate);
-    encode_int32(&bp,OUTPUT_CHANNELS,c->output.channels);
-    encode_bool(&bp,AGC_ENABLE,c->linear.agc);
-    encode_float(&bp,GAIN,voltage2dB(c->output.gain));
-    encode_socket(&bp,OUTPUT_DATA_DEST_SOCKET,&c->output.dest_socket);
-    encode_byte(&bp,RTP_PT,c->output.rtp.type);
+    encode_float(&bp,LOW_EDGE,c->low_edge);
+    encode_float(&bp,HIGH_EDGE,c->high_edge);
+    encode_int32(&bp,OUTPUT_SAMPRATE,c->output_samprate);
+    encode_int32(&bp,OUTPUT_CHANNELS,c->output_channels);
+    encode_bool(&bp,AGC_ENABLE,c->agc_enable);
+    encode_float(&bp,GAIN,c->gain);
+    encode_socket(&bp,OUTPUT_DATA_DEST_SOCKET,&c->output_data_dest_socket);
+    encode_byte(&bp,RTP_PT,c->rtp_pt);
     encode_int32(&bp,STATUS_INTERVAL,25);
-    encode_int(&bp,OUTPUT_ENCODING,c->output.encoding);
+    encode_int(&bp,OUTPUT_ENCODING,c->output_encoding);
   }
   encode_eol(&bp);
   struct sockaddr_storage to = fr->status;
   if(own){
-    to = f->chan.output.dest_socket;
+    to = f->chan.output_data_dest_socket;
     setportnumber(&to,DEFAULT_STAT_PORT);
 #if defined(__APPLE__) || defined(__FreeBSD__)
     ((struct sockaddr_in *)&to)->sin_len = sizeof(struct sockaddr_in);
@@ -135,17 +135,16 @@ static void command(struct fakeradiod *fr,uint8_t const *buffer,int length){
     return;
   }
   // Read it as a status, into a channel whose fields it can't have, to see what it says
-  static struct frontend fe;
-  static chan_t probe;
-  probe.tune.freq = -1;
+  static struct client_status probe;
+  probe.radio_frequency = -1;
   probe.lifetime = -1;
-  decode_radio_status(&fe,&probe,buffer + 1,length - 1);
+  decode_client_status(&probe,buffer + 1,length - 1);
   for(int i=0; i < MAXCOUNT; i++){
     if(fr->count[i].ssrc != ssrc && fr->count[i].ssrc != 0)
       continue;
     fr->count[i].ssrc = ssrc;
     fr->count[i].commands++;
-    fr->count[i].full += probe.tune.freq >= 0;
+    fr->count[i].full += probe.radio_frequency >= 0;
     break;
   }
   if(fr->deaf)
@@ -156,13 +155,13 @@ static void command(struct fakeradiod *fr,uint8_t const *buffer,int length){
       return;
     send_status(fr,f,true); // as radiod may, before it takes the command
   }
-  decode_radio_status(&fe,&f->chan,buffer + 1,length - 1);
+  decode_client_status(&f->chan,buffer + 1,length - 1);
   if(probe.lifetime >= 0)
     f->lifestart = probe.lifetime;
   f->chan.lifetime = f->lifestart;
-  int const pt = pt_from_info(f->chan.output.samprate,f->chan.output.channels,f->chan.output.encoding);
+  int const pt = pt_from_info(f->chan.output_samprate,f->chan.output_channels,f->chan.output_encoding);
   if(pt > 0)
-    f->chan.output.rtp.type = pt;
+    f->chan.rtp_pt = pt;
   send_status(fr,f,false);
   send_status(fr,f,true);
 }
@@ -217,16 +216,16 @@ struct fakeradiod *fakeradiod_start(char const *status,char const *data,bool dea
     abort();
   fr->deaf = deaf;
   set_address(&fr->status,status,DEFAULT_STAT_PORT);
-  chan_t * const t = &fr->template;
+  struct client_status * const t = &fr->template;
   t->demod_type = LINEAR_DEMOD;
-  t->filter.min_IF = -5000;
-  t->filter.max_IF = 5000;
-  t->output.samprate = 12000;
-  t->output.channels = 1;
-  t->output.encoding = S16BE;
-  t->output.gain = 1;
-  t->linear.agc = true;
-  set_address(&t->output.dest_socket,data,DEFAULT_RTP_PORT);
+  t->low_edge = -5000;
+  t->high_edge = 5000;
+  t->output_samprate = 12000;
+  t->output_channels = 1;
+  t->output_encoding = S16BE;
+  t->gain = 0;
+  t->agc_enable = true;
+  set_address(&t->output_data_dest_socket,data,DEFAULT_RTP_PORT);
   fr->in = listen_mcast(NULL,&fr->status,NULL);
   fr->out = output_mcast(&fr->status,NULL,0,-1);
   if(fr->in == -1 || fr->out == -1){
@@ -256,23 +255,23 @@ void fakeradiod_add(struct fakeradiod *fr,uint32_t ssrc,double frequency,struct 
   if(f == NULL)
     f = create(fr,ssrc);
   if(f != NULL){
-    chan_t * const c = &f->chan;
-    c->tune.freq = frequency;
+    struct client_status * const c = &f->chan;
+    c->radio_frequency = frequency;
     c->demod_type = format->demod_type;
-    c->output.samprate = format->samprate;
-    c->output.channels = format->channels;
-    c->output.encoding = format->encoding;
-    c->filter.min_IF = format->low;
-    c->filter.max_IF = format->high;
-    c->linear.agc = format->agc;
-    c->output.gain = dB2voltage(format->gain);
-    c->output.dest_socket = format->data;
+    c->output_samprate = format->samprate;
+    c->output_channels = format->channels;
+    c->output_encoding = format->encoding;
+    c->low_edge = format->low;
+    c->high_edge = format->high;
+    c->agc_enable = format->agc;
+    c->gain = format->gain;
+    c->output_data_dest_socket = format->data;
     int const pt = pt_from_info(format->samprate,format->channels,format->encoding);
-    c->output.rtp.type = pt > 0 ? pt : 0;
+    c->rtp_pt = pt > 0 ? pt : 0;
     if(group != NULL)
-      set_address(&c->output.dest_socket,group,DEFAULT_RTP_PORT);
+      set_address(&c->output_data_dest_socket,group,DEFAULT_RTP_PORT);
     c->lifetime = f->lifestart = (int)lrint(lifetime / Block);
-    c->status.tag = 0;
+    c->command_tag = 0;
     if(lifetime > 0){ // somebody asked for it: that is answered
       send_status(fr,f,false);
       send_status(fr,f,true);
@@ -310,11 +309,11 @@ struct fakechannel fakeradiod_get(struct fakeradiod *fr,uint32_t ssrc){
   struct fchan const * const f = find(fr,ssrc);
   if(f != NULL){
     r.there = true;
-    r.frequency = f->chan.tune.freq;
-    r.samprate = f->chan.output.samprate;
+    r.frequency = f->chan.radio_frequency;
+    r.samprate = f->chan.output_samprate;
     r.demod_type = f->chan.demod_type;
     r.lifetime = f->chan.lifetime * Block;
-    inet_ntop(AF_INET,&((struct sockaddr_in const *)&f->chan.output.dest_socket)->sin_addr,r.group,sizeof r.group);
+    inet_ntop(AF_INET,&((struct sockaddr_in const *)&f->chan.output_data_dest_socket)->sin_addr,r.group,sizeof r.group);
   }
   for(int i=0; i < MAXCOUNT; i++)
     if(fr->count[i].ssrc == ssrc){

@@ -28,7 +28,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "timing.h"
 #include "defaults.h"
 #include "config.h"
@@ -1172,7 +1172,7 @@ static void status_line(struct decoder const *dp){
 // Find or create the chanctl handle for the radiod that sent this status, and show it the status.
 // For a control channel, also keep its site's handle and channel format current. Input thread
 static void observe_status(struct session *sp){
-  struct sockaddr_storage const *radio = &sp->frontend.metadata_dest_socket;
+  struct sockaddr_storage const *radio = &sp->status.status_dest_socket;
   if(radio->ss_family != AF_INET && radio->ss_family != AF_INET6)
     return; // radiod's command address isn't known (yet)
   pthread_mutex_lock(&Ctl_mutex);
@@ -1196,12 +1196,12 @@ static void observe_status(struct session *sp){
   }
   sp->radio = *radio;
   if(ctl != NULL){
-    chanctl_observe(ctl,&sp->frontend,&sp->chan);
+    chanctl_observe(ctl,&sp->status);
     struct site * const site = atomic_load(&sp->site);
     if(site != NULL){
       site->radio = *radio;
       site->ctl = ctl;
-      site->have_format = chanctl_format(&site->format,&sp->frontend,&sp->chan) == 0;
+      site->have_format = chanctl_format(&site->format,&sp->status) == 0;
     }
   }
   pthread_mutex_unlock(&Ctl_mutex);

@@ -104,13 +104,13 @@ int main(void){
   Radios[0].have_format = false; // only the second radiod now
   Nradios = 2;
   // (a) its status seen: chanctl takes it as radiod's own, and it is not recorded or counted
-  static struct frontend fe; static chan_t ch;
-  fe.metadata_dest_socket = ctl2;
-  ch.output.rtp.ssrc = 457975; ch.tune.freq = 457975000; ch.output.samprate = 19200; ch.output.channels = 2; ch.output.encoding = F32LE;
-  ch.demod_type = LINEAR_DEMOD; ch.filter.min_IF = -6250; ch.filter.max_IF = 6250; ch.lifetime = 0;
-  ch.output.dest_socket = Radios[1].format.data;
-  chanctl_observe(Radios[1].ctl,&fe,&ch);
-  chanctl_format(&Radios[1].format,&fe,&ch); // radiod's form, as dmrd takes it from the first status
+  static struct client_status ch;
+  ch.status_dest_socket = ctl2;
+  ch.output_ssrc = 457975; ch.radio_frequency = 457975000; ch.output_samprate = 19200; ch.output_channels = 2; ch.output_encoding = F32LE;
+  ch.demod_type = LINEAR_DEMOD; ch.low_edge = -6250; ch.high_edge = 6250; ch.lifetime = 0;
+  ch.output_data_dest_socket = Radios[1].format.data;
+  chanctl_observe(Radios[1].ctl,&ch);
+  chanctl_format(&Radios[1].format,&ch); // radiod's form, as dmrd takes it from the first status
   call("18: a call on radiod's own channel, its status seen, decoder not attached yet",457975000,5,24,false,false);
   expect("18 (radiod's: not recorded, not counted)",1,457975000,-1,CHANCTL_UP,5);
   // (b) its status not seen yet, but its I/Q is being decoded: not asked for (that would give it a lifetime)

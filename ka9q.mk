@@ -29,6 +29,13 @@ ifeq ($(KA9Q_PKGCONFIG),1)
   KA9Q_CPPFLAGS := $(shell pkg-config --cflags ka9q-radio)
   KA9Q_LIBS := $(shell pkg-config --libs ka9q-radio)
   KA9Q_DEPS :=
+  # client_status.h came into ka9q-radio on 2026-12-23; without it, say so here and not as a compiler error
+  ifeq ($(wildcard $(shell pkg-config --variable=includedir ka9q-radio)/ka9q-radio/client_status.h),)
+    ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
+      $(error the installed ka9q-radio has no client_status.h: it is older than 2026-12-23. \
+        Install a newer one, or say make KA9Q_RADIO=/path/to/ka9q-radio for a source checkout)
+    endif
+  endif
   # Install where ka9q-radio did, unless told otherwise
   pcset = $(if $(2),$(eval $(1) := $(2)))
   pcvar = $(if $(filter undefined,$(origin $(1))),$(call pcset,$(1),$(shell pkg-config --variable=$(1) ka9q-radio)))
@@ -36,10 +43,15 @@ ifeq ($(KA9Q_PKGCONFIG),1)
 else
   # A source checkout
   KA9Q_SRC := $(abspath $(KA9Q_RADIO))/src
-  ifeq ($(wildcard $(KA9Q_SRC)/radio.h),)
+  ifeq ($(wildcard $(KA9Q_SRC)/status.h),)
     ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
-      $(error ka9q-radio not found: no $(KA9Q_SRC)/radio.h and no "pkg-config ka9q-radio". \
+      $(error ka9q-radio not found: no $(KA9Q_SRC)/status.h and no "pkg-config ka9q-radio". \
         Say make KA9Q_RADIO=/path/to/ka9q-radio, or install ka9q-radio's development files)
+    endif
+  else ifeq ($(wildcard $(KA9Q_SRC)/client_status.h),)
+    ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
+      $(error the ka9q-radio in $(abspath $(KA9Q_RADIO)) has no client_status.h: it is older than 2026-12-23. \
+        Update it (git pull) and build again)
     endif
   endif
   # -iquote, not -I: its src/ has headers named like system ones (sched.h)
@@ -81,7 +93,7 @@ ifdef SANITIZE
 endif
 
 ifeq ($(UNAME_S),Darwin)
-  # Homebrew, else MacPorts: radio.h includes iniparser's, opus's and fftw's headers
+  # Homebrew, else MacPorts: ka9q-radio's headers include iniparser's and opus's
   HOMEBREW_PREFIX := $(shell brew --prefix 2>/dev/null)
   ifneq ($(HOMEBREW_PREFIX),)
     override INCLUDES += -I$(HOMEBREW_PREFIX)/include

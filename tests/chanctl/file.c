@@ -16,7 +16,7 @@
 #include "multicast.h"
 #include "rtp.h"
 #include "status.h"
-#include "radio.h"
+#include "client_status.h"
 #include "iqinput.h"
 #include "chanctl.h"
 #include "chanfile.h"

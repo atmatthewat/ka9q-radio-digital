@@ -10,7 +10,8 @@
 #include <stdbool.h>
 #include <sys/socket.h>
 
-#include "radio.h"
+#include "client_status.h"
+#include "rtp.h"
 
 // Format of a channel, in the units of radiod's commands (dB, Hz, seconds)
 // Filled from a channel's decoded status by chanctl_format()
@@ -51,9 +52,9 @@ enum chanctl_state {
 
 struct chanctl;
 
-// Fill a format from a channel's decoded status (as decode_radio_status() leaves chan_t and struct frontend)
+// Fill a format from a channel's decoded status (as decode_client_status() leaves it)
 // Returns 0, or -1 if the status lacks the sample rate, channel count or data destination
-int chanctl_format(struct chanctl_format *format,struct frontend const *frontend,chan_t const *chan);
+int chanctl_format(struct chanctl_format *format,struct client_status const *status);
 
 // Open a control handle to the radiod whose command (= status) group is 'radio' (frontend.metadata_dest_socket,
 // decoded from STATUS_DEST_SOCKET), sending on 'iface' (NULL for the default) with multicast 'ttl', as tune.c does
@@ -69,7 +70,7 @@ bool chanctl_ready(struct chanctl *ctl);
 
 // Show the handle a status packet the caller has decoded (from a data group). Optional: it keeps what the
 // handle knows of the caller's channels fresh, and so saves polls
-void chanctl_observe(struct chanctl *ctl,struct frontend const *frontend,chan_t const *chan);
+void chanctl_observe(struct chanctl *ctl,struct client_status const *status);
 
 // Ask for channel 'ssrc' on 'frequency' Hz in 'format', disappearing 'lifetime' seconds after the last request
 // or refresh. Cheap and idempotent: call it as often as you like, it sends only when needed and
