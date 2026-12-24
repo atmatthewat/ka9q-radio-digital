@@ -24,11 +24,11 @@ ARGS_p25-proptest := 20000
 $(BIN)/p25-framertest: override CPPFLAGS += -DAFTER=1
 ARGS_p25-framertest := 20000000 100000
 
-# dmr/: messages, CSBKs, the call tracker's rules, sites, packet data, the voter, and dmrd's
-# following policy (dmrd.c included)
+# dmr/: messages, CSBKs, the call tracker's rules, sites, packet data, the voter, dmrd's following
+# policy (dmrd.c included), and the receiver on carriers from a generator (dmrgen.c)
 DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_crc follows csbk_pf \
 	options_init pktencode residual_age readacross readacross_call ta_fid skew seqtable seqthreads \
-	policy timeslots probe_purpose hold ownstream csbkfix mbcsource attach learn unit
+	policy timeslots probe_purpose hold ownstream csbkfix mbcsource attach learn carrier unit
 
 # nxdn/: the tracker, talker aliases, and the receiver on signals from a generator written from
 # the NXDN specification (nxdngen.c)
@@ -68,6 +68,12 @@ $(BIN)/dmr-%: dmr/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 # the packet data unit tests: unit_data.c and its burst builders
 $(BIN)/dmr-unit: dmr/unit/unit_data.c $(BIN)/builder.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
+
+$(BIN)/dmr-carrier: dmr/carrier.c $(BIN)/dmrgen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/dmrgen.o: dmr/dmrgen.c dmr/dmrgen.h | $(BIN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BIN)/builder.o: dmr/unit/builder.c dmr/unit/builder.h | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<

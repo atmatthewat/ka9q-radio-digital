@@ -170,6 +170,7 @@ enum {
   Pairs = 5,
 };
 static float const Tight_limit = 1.0f;      // an EMB (or a re-frame's slot type) believed by itself
+static float const Emb_signs = 4.0f;        // the least the confidences of an EMB's 8 signs add up to
 static float const Max_retime_symbols = 0.45f;
 static float const Max_nudge_symbols = 0.49f; // the most the receiver's nudge moves (nudge_symsync())
 static float const Settling_gain = 0.3f;
@@ -823,12 +824,22 @@ static struct dmr_soft decode_slot_type(struct dmr_sink const *s,int64_t end,str
   soft_bits(s,end + 1,5,tail,bits + 10,confidence + 10);
   return dmr_golay20_decode(bits,confidence,limit);
 }
-// The EMB: the first and last 4 dibits of the sync / EMB field
+// The EMB: the first and last 4 dibits of the sync / EMB field. Not one if its dibits have no sign:
+// silence (samples of zero, a recording's end) and a carrier without modulation read as sixteen 0 bits,
+// which is an EMB of colour code 0
 static struct dmr_soft decode_emb(struct dmr_sink const *s,int64_t end,struct reading const *level,float limit){
   uint8_t bits[16];
   float confidence[16];
   soft_bits(s,end - DMR_SYNC_DIBITS + 1,4,level,bits,confidence);
   soft_bits(s,end - 3,4,level,bits + 8,confidence + 8);
+  float signs = 0.0f;
+  for(int i=0; i < 16; i += 2)
+    signs += confidence[i];
+  if(!(signs >= Emb_signs)){
+    struct dmr_soft none;
+    memset(&none,0,sizeof none);
+    return none;
+  }
   return dmr_qr16_decode(bits,confidence,limit);
 }
 // The TACT of the CACH ahead of the burst; cach and cach_confidence may be NULL
