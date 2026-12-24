@@ -125,7 +125,8 @@
 // its EMBs); in a confirmed frame, a strong sync within Slip_dibits (2) of the expected position moves
 // the frame and keeps its state (a timing slip), and elsewhere only a strong data sync whose slot type
 // decodes within Tight_limit to the frame's colour code, or a strong voice sync and its two EMBs, takes
-// the frame there (a re-frame). A carrier's own payload is full of near-syncs.
+// the frame there (a re-frame). A carrier's own payload is full of near-syncs. (And another carrier's
+// frame, when this one is no longer heard: see "Another carrier on the frequency".)
 //
 // The receiver. Of every sync burst whose levelled correlation reaches afc_sync (17), the level error
 // in Hz goes to the receiver's frequency loop with the dibit it was read at (the receiver takes it
@@ -152,6 +153,22 @@
 // tracked), as does an error-free EMB in a superframe begun by a strong voice sync. An error-free EMB
 // of another code ends the channel's voice call (another system's voice).
 //
+// Another carrier on the frequency (offset_search). A frequency can hold more than the channel's own
+// transmitter: with its repeater off the air, a distant one or a front end's image may be heard under
+// it, some hundreds of Hz away. Its frames were taken and the receiver went to its frequency, and the
+// channel's own transmitter, coming up 500 Hz or more away, put its syncs' levels too far off to reach
+// candidate_sync: nothing of it was found until the frequency hold after the loss ended, 30 s, and short
+// transmissions never were. So with no frame held, and on a frame that has gone unheard for a period, each
+// window (and the one half a symbol earlier) is fitted as well with a level error of any size
+// (fit_sync(): the pattern, the shift and the amplitude that leave the least error). What is left within
+// Offset_candidate is fitted again at the timing that leaves the least; within Offset_sync, with a slot
+// type that decodes within Tight_limit (of the pinned colour code, if there is one, else of any), it is
+// a sync wherever the carrier is. A frame held yields to it after Yield_misses (2) periods unheard, or
+// Yield_misses_voice (6) if it had voice in the last loss_bursts periods, which is more likely a fade.
+// The receiver is moved to the carrier (retune()), with everything it has kept, and the frame is acquired
+// from the ring as any other, looking back. With no frame held a voice sync that leaves Offset_voice_sync
+// or less moves the receiver too, but starts no frame: the search does, from there.
+//
 // Nothing gates on signal level and no burst is skipped for its content: idle bursts and both slots
 // are always handed on.
 
@@ -168,12 +185,18 @@ enum {
   Voice_confirm_dibits = 2 * DMR_SLOT_DIBITS, // a slot's next burst
   Max_retime_dibits = 200,  // within the receiver's history
   Pairs = 5,
+  Offset_tail = Slot_type_tail + 1, // (one more dibit: the slot type is read at a timing of its own)
+  Yield_misses = 2,         // periods unheard after which a frame yields to another carrier's sync
+  Yield_misses_voice = 6,   // ... with voice on it lately
 };
 static float const Tight_limit = 1.0f;      // an EMB (or a re-frame's slot type) believed by itself
 static float const Emb_signs = 4.0f;        // the least the confidences of an EMB's 8 signs add up to
 static float const Max_retime_symbols = 0.45f;
 static float const Max_nudge_symbols = 0.49f; // the most the receiver's nudge moves (nudge_symsync())
 static float const Settling_gain = 0.3f;
+static float const Offset_candidate = 0.75f; // radians: a window's rms error, its offset taken off, to be looked at
+static float const Offset_sync = 0.5f;      // ... at its best timing, to be a sync if its slot type decodes
+static float const Offset_voice_sync = 0.35f; // ... without a slot type
 static float const Max_level = 1.0f;        // radians: a sync's level error is clamped here
 static float const Level_error_range = 1.3f;
 static float const Blind_level_step = 0.075f;
@@ -347,9 +370,11 @@ struct dmr_sink {
   struct candidate candidates[8]; // by the sync's last dibit: at most one a dibit, due 5 later
   // Half a symbol off: each dibit sampled half a symbol earlier, while searching (store_half()),
   // from half_from on
-  float half_sin[Ring],half_cos[Ring];
+  float half_phase[Ring],half_sin[Ring],half_cos[Ring];
   int64_t half_from;
   struct candidate half_candidates[8];
+  struct candidate offset_candidates[8]; // syncs at any offset (correlation: minus the rms error) ...
+  bool offset_half[8];      // ... of the half ring
   int retime_base;          // arms retime_head()'s climbs start from (half a symbol earlier, or 0)
   bool acquired_rigid;      // the acquiring burst's head was re-sampled on a rigid grid ...
   int acquired_rigid_offset; // ... at this offset (its tail follows: rigid_tail)
@@ -392,6 +417,7 @@ struct dmr_sink {
   bool weak_frame;          // the frame was begun by a weak sync
   bool have_emitted;
   int64_t last_emitted_start;
+  int64_t last_voice;       // the frame's last confirmed voice burst's period; -1: none
 };
 
 static void lose_frame(struct dmr_sink *s);
@@ -421,6 +447,7 @@ void dmr_sink_config_defaults(struct dmr_sink_config *c){
   c->emb_revives_channel = true;
   c->half_symbol_search = true;
   c->rigid_tail = true;
+  c->offset_search = true;
   c->strong_sync = DMR_STRONG_SYNC;
   c->weak_sync = DMR_WEAK_SYNC;
   c->retimed_sync = DMR_RETIMED_SYNC;
@@ -576,7 +603,7 @@ int dmr_sink_summary(struct dmr_sink const *s,char *line,int size){
 		  "locked=%d mode=%d cc=%d bursts=%llu syncs=%llu (bsV=%llu bsD=%llu msV=%llu msD=%llu rc=%llu"
 		  " dV1=%llu dD1=%llu dV2=%llu dD2=%llu) emb=%llu late=%llu unconf=%llu/%llu acq=%llu"
 		  " (strong=%llu weak=%llu retimed=%llu voice=%llu) lost=%llu reframe=%llu slip=%llu"
-		  " weak_rej(cc0=%llu tact=%llu st=%llu cc=%llu rc=%llu voice=%llu) cc_mismatch=%llu tc=%llu revived=%llu",
+		  " weak_rej(cc0=%llu tact=%llu st=%llu cc=%llu rc=%llu voice=%llu) cc_mismatch=%llu tc=%llu revived=%llu retuned=%llu yielded=%llu",
 		  s->locked ? 1 : 0,(int)dmr_sink_station(s),dmr_sink_color_code(s),
 		  U(c->bursts_emitted),U(syncs),U(c->syncs[0]),U(c->syncs[1]),U(c->syncs[2]),U(c->syncs[3]),
 		  U(c->syncs[4]),U(c->syncs[5]),U(c->syncs[6]),U(c->syncs[7]),U(c->syncs[8]),U(c->emb_bursts),
@@ -584,7 +611,8 @@ int dmr_sink_summary(struct dmr_sink const *s,char *line,int size){
 		  U(c->strong_syncs),U(c->weak_syncs),U(c->retimed_syncs),U(c->voice_syncs_confirmed),U(c->losses),
 		  U(c->reframes),U(c->slips),U(c->weak_rejected_no_cc),U(c->weak_rejected_tact),
 		  U(c->weak_rejected_slot_type),U(c->weak_rejected_cc),U(c->weak_rejected_no_validator),
-		  U(c->voice_syncs_unconfirmed),U(c->cc_mismatches),U(c->tc_disagreements),U(c->channels_revived));
+		  U(c->voice_syncs_unconfirmed),U(c->cc_mismatches),U(c->tc_disagreements),U(c->channels_revived),
+		  U(c->retunes),U(c->yields));
 #undef U
 }
 
@@ -595,7 +623,7 @@ void dmr_sink_reset(struct dmr_sink *s){
   for(int i=0; i < 8; i++)
     s->candidates[i].active = false;
   for(int i=0; i < 8; i++)
-    s->half_candidates[i].active = false;
+    s->half_candidates[i].active = s->offset_candidates[i].active = false;
   s->half_from = -1;
   s->pending_nudge_arms = 0;
   for(int i=0; i < 4; i++)
@@ -1023,10 +1051,15 @@ static int max_nudge_arms(struct dmr_sink const *s){
 static int half_search_low(struct dmr_sink const *s){
   return -half_symbol_arms(s) - half_symbol_arms(s) / 2;
 }
+// Syncs at any offset are looked for: with no frame held, and on a frame that has gone unheard
+static bool offset_searching(struct dmr_sink const *s){
+  return s->config.offset_search && s->config.retime && s->have_timing && s->timing.retune != NULL
+    && (!s->locked || s->miss_run > 0);
+}
 // Searching: dibit 'index' (the newest) half a symbol earlier, into the half ring. Returns whether
 // the half ring is being kept (from half_from on)
 static bool store_half(struct dmr_sink *s,int64_t index){
-  if(!s->have_timing || !s->config.retime || !s->config.half_symbol_search || s->locked){
+  if(!s->have_timing || !s->config.retime || !s->config.half_symbol_search || (s->locked && !offset_searching(s))){
     s->half_from = -1;
     return false;
   }
@@ -1036,6 +1069,7 @@ static bool store_half(struct dmr_sink *s,int64_t index){
     return false;
   }
   size_t const r = ring_index(index);
+  s->half_phase[r] = d.phase;
   s->half_sin[r] = sinf(d.phase);
   s->half_cos[r] = cosf(d.phase);
   if(s->half_from < 0)
@@ -1294,6 +1328,7 @@ static void acquire(struct dmr_sink *s,int64_t end,enum dmr_sync pattern,bool re
   s->level = 0.0f;
   s->level_correction = 0.0f;
   s->level_age = 0;
+  s->last_voice = -1;
   for(int i=0; i < 8; i++)
     s->forced[i].active = false;
   force(s,end,pattern);
@@ -1552,6 +1587,151 @@ static void evaluate_half_candidate(struct dmr_sink *s,struct candidate const *c
   s->retime_base = -half_symbol_arms(s);
   acquire(s,c->end,c->pattern,false,verdict == V_WEAK);
   s->retime_base = 0;
+}
+
+// ---------------- syncs at any offset ----------------
+
+// The straight line through a window: the sync pattern, and the level error and amplitude of it, that
+// leave the least of 24 dibits' phases unexplained. Returns the rms of what is left (radians)
+static float fit_sync(struct dmr_sink const *s,float const *phases24,enum dmr_sync *pattern,float *level){
+  float const n = DMR_SYNC_DIBITS;
+  float sum = 0.0f,squares = 0.0f;
+  for(int i=0; i < DMR_SYNC_DIBITS; i++){
+    sum += phases24[i];
+    squares += phases24[i] * phases24[i];
+  }
+  float const mean = sum / n,variance = squares / n - mean * mean;
+  float best = 1.0e9f;
+  *pattern = DMR_SYNC_NONE;
+  for(int pair=0; pair < Pairs; pair++){
+    float product = 0.0f,signs = 0.0f;
+    for(int i=0; i < DMR_SYNC_DIBITS; i++){
+      product += s->sign[pair][i] * phases24[i];
+      signs += s->sign[pair][i];
+    }
+    float const sign_mean = signs / n,sign_variance = 1.0f - sign_mean * sign_mean;
+    float const covariance = product / n - sign_mean * mean;
+    float const amplitude = covariance / sign_variance; // of the first pattern; the second is its inverse
+    enum dmr_sync const p = amplitude > 0.0f ? s->pair_first[pair] : s->pair_second[pair];
+    // (far off, the outer level on one side is at the clamp: the two are closer together than 270 degrees)
+    if(!s->enabled[p] || fabsf(amplitude) < 0.55f * Pi || fabsf(amplitude) > 0.95f * Pi)
+      continue;
+    float const left = variance - covariance * amplitude;
+    float const rms = sqrtf(left > 0.0f ? left : 0.0f);
+    if(rms < best){
+      best = rms;
+      *pattern = p;
+      *level = mean - amplitude * sign_mean;
+    }
+  }
+  return best;
+}
+static bool resampled(struct dmr_sink const *s,int64_t first,int count,int arms,float *phases){
+  struct softdibit d[DMR_SYNC_DIBITS];
+  if(first < s->first_index || !s->timing.resample(s->timing.arg,(uint64_t)first,count,arms,d))
+    return false;
+  for(int i=0; i < count; i++)
+    phases[i] = d[i].phase;
+  return true;
+}
+// The slot type around a sync window at a timing
+static struct dmr_soft slot_type_at(struct dmr_sink const *s,int64_t end,int arms,float level){
+  struct dmr_soft none;
+  memset(&none,0,sizeof none);
+  float phases[10];
+  if(!resampled(s,end - DMR_SYNC_DIBITS - 4,5,arms,phases) || !resampled(s,end + 1,5,arms,phases + 5))
+    return none;
+  uint8_t bits[20];
+  float confidence[20];
+  for(int i=0; i < 10; i++)
+    slice_level(phases[i] - level,bits + 2 * i,confidence + 2 * i);
+  return dmr_golay20_decode(bits,confidence,Tight_limit);
+}
+// The receiver goes to a carrier 'level' off, and what the ring has is read again from there
+static void retune(struct dmr_sink *s,float level){
+  s->timing.retune(s->timing.arg,level / s->radians_per_hz);
+  s->counters.retunes++;
+  int64_t first = s->now - Ring + 1;
+  if(first < s->first_index)
+    first = s->first_index;
+  for(int64_t i = first; i <= s->now; i++){
+    struct softdibit d;
+    if(s->timing.resample(s->timing.arg,(uint64_t)i,1,0,&d))
+      store(s,i,d.phase);
+    else
+      store(s,i,clampf(s->phase[ring_index(i)] - level,-Pi,Pi));
+  }
+  s->half_from = -1;
+  for(int i=0; i < 8; i++)
+    s->candidates[i].active = s->half_candidates[i].active = s->offset_candidates[i].active = false;
+  for(int i=0; i < 4; i++)
+    s->pending_voice[i].active = false;
+}
+static void evaluate_offset_candidate(struct dmr_sink *s,int64_t end,bool half){
+  if(!offset_searching(s))
+    return; // a frame begun, or heard again, since
+  if(dmr_sink_confirmed(s)){
+    bool const voice = s->last_voice >= 0 && s->origin - s->last_voice <= (int64_t)DMR_LOSS_BURSTS * DMR_SLOT_DIBITS;
+    if(s->miss_run < (voice ? Yield_misses_voice : Yield_misses))
+      return;
+  }
+  // The timing that leaves the least
+  int const symbol = (int)arms_per_symbol(s);
+  int const middle = half ? -symbol / 2 : 0;
+  int const step = symbol >= 32 ? symbol / 32 : 1;
+  float best = 1.0e9f,level = 0.0f;
+  enum dmr_sync pattern = DMR_SYNC_NONE;
+  int arms = 0;
+  for(int o = middle - symbol / 4; o <= middle + symbol / 4; o += step){
+    float phases[DMR_SYNC_DIBITS],l = 0.0f;
+    enum dmr_sync p;
+    if(!resampled(s,end - DMR_SYNC_DIBITS + 1,DMR_SYNC_DIBITS,o,phases))
+      continue;
+    float const rms = fit_sync(s,phases,&p,&l);
+    if(rms < best){
+      best = rms;
+      pattern = p;
+      level = l;
+      arms = o;
+    }
+  }
+  if(best > Offset_sync)
+    return;
+  // A slot type vouches for it
+  bool const data = dmr_is_data_sync(pattern),pinned = s->tracker.mode == DMR_CC_PINNED;
+  if(data){
+    struct dmr_soft const st = slot_type_at(s,end,arms,level);
+    if(!st.valid || (pinned && !cc_matches(&s->tracker,(uint8_t)(st.data >> 4))))
+      return;
+  } else if(s->locked || pinned || !dmr_is_voice_sync(pattern) || best > Offset_voice_sync)
+    return;
+  if(s->locked){
+    s->counters.yields++;
+    lose_frame(s);
+  }
+  retune(s,level);
+  if(!data)
+    return; // the search finds it from here
+  s->counters.strong_syncs++;
+  s->retime_base = half ? -half_symbol_arms(s) : 0;
+  acquire(s,end,pattern,false,false);
+  s->retime_base = 0;
+}
+// The window ending at the newest dibit
+static void look_at_any_offset(struct dmr_sink *s,bool half_ring){
+  for(int half=0; half <= (half_ring ? 1 : 0); half++){
+    float phases[DMR_SYNC_DIBITS],level = 0.0f;
+    float const * const ring = half ? s->half_phase : s->phase;
+    for(int i=0; i < DMR_SYNC_DIBITS; i++)
+      phases[i] = ring[ring_index(s->now - DMR_SYNC_DIBITS + 1 + i)];
+    enum dmr_sync pattern;
+    float const rms = fit_sync(s,phases,&pattern,&level);
+    struct candidate *c = &s->offset_candidates[(uint64_t)s->now & 7];
+    if(rms < Offset_candidate && (half == 0 || !c->active || c->end != s->now || -rms > c->correlation)){
+      *c = (struct candidate){ true, s->now, pattern, -rms };
+      s->offset_half[(uint64_t)s->now & 7] = half != 0;
+    }
+  }
 }
 
 // A channel of a mobile station or direct mode frame with a transmitter on it
@@ -2000,6 +2180,8 @@ static void process_period(struct dmr_sink *s){
     ch->confirmed_once = true;
     ch->miss_run = 0;
     s->miss_run = 0;
+    if(dmr_is_voice(b.kind))
+      s->last_voice = origin;
     if(s->confirmed < 1000)
       s->confirmed++;
     s->counters.flywheel_confirmed++;
@@ -2069,6 +2251,14 @@ void dmr_sink_dibit(struct dmr_sink *s,struct softdibit const *sd,uint64_t symbo
     struct candidate const candidate = *half_due;
     half_due->active = false;
     evaluate_half_candidate(s,&candidate);
+  }
+  if(offset_searching(s)){
+    look_at_any_offset(s,half_search && index - s->half_from >= DMR_SYNC_DIBITS - 1);
+    struct candidate *offset_due = &s->offset_candidates[(uint64_t)(index - Offset_tail) & 7];
+    if(offset_due->active && offset_due->end == index - Offset_tail){
+      offset_due->active = false;
+      evaluate_offset_candidate(s,index - Offset_tail,s->offset_half[(uint64_t)(index - Offset_tail) & 7]);
+    }
   }
   check_pending_voice(s);
   while(s->locked && s->now >= s->origin + DMR_SLOT_DIBITS - 1)

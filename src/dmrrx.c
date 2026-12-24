@@ -67,6 +67,11 @@
 // was demodulated with (kept for the last Symbol_ring symbols), so that a report about an older sync,
 // and the block a correction takes to act, do not put the loop wrong. Reports made during a block are
 // summed and applied as a new estimate after it.
+//   Another carrier (retune()). The sink finds a transmitter some hundreds of Hz from the one the
+// receiver was on, by syncs whose levels are all shifted. After the discriminator an offset is a
+// constant, so the shift is taken off what the matched filter, the timing loop's history and the rest
+// of the block hold, and the correction moves from the next block: symbols come, and past ones are
+// re-sampled, as if the receiver had been on the new carrier all along.
 //   The empty periods (hold_loops()). On a mobile station or direct mode frame the carrier is keyed
 // for 27.5 ms in 60; through the empty periods the timing loop takes no error (bandwidth 0, sampling
 // at the nominal rate: its rate estimate is dropped at each hold, since what it integrated over one
@@ -174,6 +179,8 @@ struct dmr_rx {
   float complex *block;
   float *frequency;
   int capacity;
+  int block_samples;           // in frequency[] now
+  float lead_bias;             // what a retune in the last block left for the start of this one
 
   struct dmr_sink *sink;
   dmr_dibit_tap tap;
@@ -360,6 +367,33 @@ static bool resample_rigid(void *arg,uint64_t anchor,int offset_arms,uint64_t fi
   }
   return true;
 }
+// The carrier is hz above the correction in use. The correction itself (the rotator's) can move at the
+// next block only, so what is past it, in the matched filter, the timing loop and the rest of this
+// block, is moved here: after the discriminator an offset is a constant, and taking it off there is the
+// same thing (but for the receive lowpass, which had the signal off its centre)
+static void retune(void *arg,float hz){
+  struct dmr_rx *rx = arg;
+  if(!isfinite(hz))
+    return;
+  float const bias = -2.0f * Mapper_pi * hz / (float)rx->samprate; // radians per sample
+  float const scaled = rx->timing_input_gain * bias;
+  for(int i=0; i < 2 * rx->rrc.ntaps; i++)
+    rx->rrc.history[i] += bias; // its taps sum to one
+  for(int i=0; i < 2 * SYMSYNC_HISTORY; i++)
+    rx->sync.history[i] += scaled;
+  for(int i=0; i < 2 * SYMSYNC_TAPS; i++)
+    rx->sync.window[i] += scaled;
+  rx->sync.prev += scaled;
+  rx->sync.mid += scaled;
+  for(int i=0; i < rx->block_samples; i++)
+    rx->frequency[i] += scaled;
+  for(int i=0; i < Symbol_ring; i++)
+    rx->symbol_correction[i] += hz;
+  rx->block_correction += hz;
+  rx->previous_block_correction += hz;
+  rx->pending_step += hz;
+  rx->lead_bias += bias;
+}
 static void nudge(void *arg,float symbols){
   struct dmr_rx *rx = arg;
   nudge_symsync(&rx->sync,symbols);
@@ -470,6 +504,7 @@ struct dmr_rx *create_dmr_rx(struct dmr_rx_config const *config){
     .level_radians_per_hz = 2.0f * Mapper_pi / Symbol_rate * Mapper_scale * Level_correction,
     .hold_loops = hold_loops,
     .resample_rigid = resample_rigid,
+    .retune = retune,
   };
   rx->sink = ok ? create_dmr_sink(&config->sink,&timing) : NULL;
   if(rx->sink == NULL){
@@ -622,15 +657,21 @@ void dmr_rx_samples(struct dmr_rx *rx,float complex const *iq,int n){
   update_freqtrack_block(&rx->ft,block,n);
 
   // Discriminator and matched filter; the timing loop takes the filtered frequency as a real signal
+  // (after a retune, the receive lowpass still gives the block before's samples for half its length)
   float * const frequency = rx->frequency;
+  float const lead_bias = rx->lead_bias;
+  int const lead = lead_bias != 0.0f ? Rxfilter_taps / 2 : 0;
+  rx->lead_bias = 0.0f;
   for(int i=0; i < n; i++)
-    frequency[i] = rx->timing_input_gain * realfilter_sample(&rx->rrc,discriminate(rx,block[i]));
+    frequency[i] = rx->timing_input_gain * realfilter_sample(&rx->rrc,discriminate(rx,block[i]) + (i < lead ? lead_bias : 0.0f));
+  rx->block_samples = n;
 
   // Synchronizer, slicer and sink one symbol at a time, so a nudge made at a symbol acts from the
   // next one; then the timing loop's lock changes
   rx->in_block = true;
   run_symsync_real(&rx->sync,frequency,n,on_output,rx);
   rx->in_block = false;
+  rx->block_samples = 0;
   apply_timing_lock_changes(rx);
   release_afc_hold_if_due(rx);
   // What the sink measured in this block is the correction from the next one

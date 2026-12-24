@@ -1,6 +1,8 @@
 // The DMR receiver on whole carriers from a generator (dmrgen.c), by the voice that comes out clear with
 // the right talkgroup and source:
 //   a repeater and a mobile station, from the start of a call and entered late
+//   short calls of a repeater whose frequency has another carrier on it between them, at offsets and with
+//   a colour code of its own, the right way up and as an image (its spectrum inverted)
 //   silence (samples of zero) after a carrier, and noise alone
 // usage: carrier (exit status 0: all pass)
 // Copyright 2026, Matthew Kaufman, KA6SQG
@@ -16,6 +18,7 @@ static int Failures;
 static int Ours,Theirs,Unnamed,Unconfirmed; // frames: clear, by whose call; and not clear
 static struct dmrgen_station const Wanted = { false, 5, 5000, 5012 };
 static struct dmrgen_station const Mobile = { true, 5, 5000, 5012 };
+static struct dmrgen_station const Other = { false, 10, 77, 1234 };
 
 static void on_frame(void *arg,struct dmr_chan_frame const *f){
   (void)arg;
@@ -83,6 +86,35 @@ static void one_call(char const *what,struct dmrgen_station const *st,int color_
   free(iq);
 }
 
+// Short calls of the channel's own repeater, 85 Hz low, 20 dB above the noise, 4 s apart; another
+// carrier all the time, 'db' above the noise and 'offset' from the centre
+static void two_carriers(double db,double offset,bool inverted,int color_code){
+  enum { CALLS = 6, SUPERFRAMES = 2, FRAMES = CALLS * SUPERFRAMES * 18 };
+  int n;
+  dmrgen_seed(2);
+  float complex *iq = samples(4 + CALLS * 5,&n);
+  dmrgen_noise(iq,n,1);
+  struct dmrgen g;
+  dmrgen_init(&g,&Other);
+  dmrgen_idles(&g,n / (DMR_SLOT_DIBITS * DMRGEN_SPS));
+  dmrgen_carrier(&g,iq,n,3,amplitude(db),offset,inverted);
+  dmrgen_free(&g);
+  for(int i=0; i < CALLS; i++){
+    dmrgen_init(&g,&Wanted);
+    dmrgen_call(&g,2,SUPERFRAMES,2);
+    dmrgen_carrier(&g,iq,n,(4 + 5 * i) * DMRGEN_SAMPRATE + (int)(dmrgen_random() % 1000),amplitude(20),-85,false);
+    dmrgen_free(&g);
+  }
+  receive(iq,n,color_code,false);
+  char text[200];
+  snprintf(text,sizeof text,"short calls over another carrier %+.0f Hz, %.0f dB%s%s",offset,db,inverted ? ", an image" : "",
+	   color_code >= 0 ? ", colour code given" : "");
+  // (an image is not decoded: its idle bursts are taken for voice, and voice is given longer before its
+  // frame yields)
+  check(text,Ours + Unnamed >= FRAMES - (inverted ? 18 : 0) && Theirs == 0);
+  free(iq);
+}
+
 static void silence(void){
   // Cut off in mid call, at each burst of a superframe, and samples of zero from there. What it had when
   // it stopped, and at most the two bursts a fade would be given on each timeslot
@@ -126,6 +158,12 @@ int main(void){
   one_call("a repeater's call entered late",&Wanted,-1,1.0,96);
   one_call("a mobile station's call",&Mobile,-1,0,WHOLE);
   one_call("a mobile station's call entered late",&Mobile,-1,1.0,84);
+  double const offsets[] = { 0, 300, 600, 900, -700 };
+  for(int i=0; i < 5; i++)
+    for(int inverted=0; inverted < 2; inverted++)
+      two_carriers(4,offsets[i],inverted,-1);
+  two_carriers(-2,900,false,5);
+  two_carriers(4,900,true,5);
   silence();
   noise();
   if(Failures != 0)

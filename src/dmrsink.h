@@ -72,6 +72,7 @@ struct dmr_sink_config {
   bool emb_revives_channel;        // an idle channel of a bursty frame comes back on an error-free EMB
   bool half_symbol_search;         // searching, the dibits are looked at half a symbol earlier as well
   bool rigid_tail;                 // the acquiring burst's second half re-sampled on its head's rigid grid
+  bool offset_search;              // syncs of a carrier far from the frequency the receiver holds are found too
   float strong_sync,weak_sync,retimed_sync,candidate_sync,locked_sync,mid_superframe_sync;
   float weak_slot_type_limit_bs,weak_slot_type_limit,weak_tact_limit;
   int loss_bursts;
@@ -109,6 +110,8 @@ struct dmr_sink_counters {
   uint64_t cc_mismatches;
   uint64_t tc_disagreements;      // TACTs whose TC bit disagreed with the slot numbering
   uint64_t slips,reframes,acquisitions,losses;
+  uint64_t retunes;               // times the receiver was moved to a carrier found off its frequency
+  uint64_t yields;                // frames given up for another carrier's while they went unheard
   uint64_t bursts_emitted;
   uint64_t bursts[4];             // emitted, by enum dmr_station
 };
@@ -134,6 +137,10 @@ struct dmr_sink_timing {
   // Symbols first .. first + count - 1 on a rigid grid of nominal symbol periods through the instant
   // symbol 'anchor' was sampled at, moved offset_arms arms later; false if not available
   bool (*resample_rigid)(void *arg,uint64_t anchor,int offset_arms,uint64_t first,int count,struct softdibit *out);
+  // The carrier is hz above where the receiver has it. The receiver goes there at once: every symbol
+  // from the next one on, and any re-sampled one, comes as if it had been there all along, and
+  // frequency_correction_at() says so. NULL: only carriers near the receiver's frequency are found
+  void (*retune)(void *arg,float hz);
 };
 
 // A burst, valid during the call
