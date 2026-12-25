@@ -205,5 +205,9 @@ struct softdibit {
   float phase;      // radians
 };
 struct softdibit make_softdibit(float complex z);
+// How sure one bit of a dibit from make_softdibit() is: the symbol's distance from the one axis
+// that bit is decided on, 1 at an ideal point (the dibit's confidence is the smaller of its two).
+// Bit 0 is the first bit, the sign of the imaginary part; 1 the second, the sign of the real part
+float softdibit_bit_confidence(struct softdibit const *sd,int bit);
 
 #endif

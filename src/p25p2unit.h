@@ -19,6 +19,7 @@
 enum {
   P25P2_BURST_BITS = 320,
   P25P2_BURST_DIBITS = 160,
+  P25P2_DUID_BITS = 8,
   P25P2_AMBE_BITS = 72,        // one AMBE+2 frame as sent
   P25P2_AMBE_INFO_BITS = 49,   // its information bits (vocoder input)
   P25P2_MAX_FRAMES = 4,        // AMBE+2 frames in a burst (4V)
@@ -47,8 +48,11 @@ enum p25p2_duid {
 // DUID to the nearest codeword: one bit error is corrected; two only when conf[] makes one of
 // the candidates at distance two clearly the cheapest, of those that are voice, SACCH, FACCH or
 // LCCH (never DATCH from two errors); a reserved value is P25P2_DUID_UNKNOWN.
-// *errors (may be NULL) gets the bits corrected, -1 when unknown
-int p25p2_duid_decode(uint8_t const bits[P25P2_BURST_BITS],float const conf[P25P2_BURST_DIBITS],int *errors);
+// conf[] is a confidence for each of the DUID's eight bits, in the order sent (0 a guess, 1 sure;
+// NULL: none, and two errors are not corrected). *errors (may be NULL) gets the bits corrected,
+// -1 when unknown
+int p25p2_duid_decode(uint8_t const bits[P25P2_BURST_BITS],float const conf[P25P2_DUID_BITS],int *errors);
+int p25p2_duid_bit(int i);              // where in the burst the DUID's bit i (0-7) is
 uint8_t p25p2_duid_codeword(int duid);  // the 8 bits as sent, value << 4 | parity
 bool p25p2_duid_scrambled(int duid);    // voice and the scrambled signalling and data bursts
 bool p25p2_duid_voice(int duid);

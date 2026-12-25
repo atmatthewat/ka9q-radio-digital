@@ -95,7 +95,8 @@ void p25p2_clear_scrambling(struct p25p2 *p);
 // Feed 'count' samples at the rate given to create_p25p2(). Each call is one block of the
 // frequency tracking (blocks over 0.1 s are split); 20 ms is typical
 void p25p2_samples(struct p25p2 *p,float complex const *iq,int count);
-// Feed soft dibits directly to the framer (tests): bypasses the receive chain
+// Feed soft dibits directly to the framer (tests): bypasses the receive chain. Their phase is used
+// too (the DUID's confidences), so make them with make_softdibit()
 void p25p2_dibit(struct p25p2 *p,struct softdibit const *sd);
 void p25p2_get_stats(struct p25p2 const *p,struct p25p2_stats *stats);
 // A known carrier offset, e.g. the control channel's when a voice channel is granted. With

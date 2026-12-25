@@ -717,7 +717,13 @@ static void process_fragment(struct p25p2 *p){
       s->bits[2*d+1] = sd->dibit & 1;
       s->conf[d] = sd->confidence;
     }
-    b->duid = p25p2_duid_decode(s->bits,s->conf,&b->duid_errors);
+    // The DUID's bits each with their own confidence (see p25p2unit.c)
+    float duid_conf[P25P2_DUID_BITS];
+    for(int k=0; k < P25P2_DUID_BITS; k++){
+      int const bit = p25p2_duid_bit(k);
+      duid_conf[k] = softdibit_bit_confidence(at(p,b->dibit + (uint64_t)(bit / 2)),bit & 1);
+    }
+    b->duid = p25p2_duid_decode(s->bits,duid_conf,&b->duid_errors);
     if(p->scr_valid && p25p2_duid_scrambled(b->duid)){
       for(int k=0; k < P25P2_BURST_BITS; k++)
 	s->bits[k] ^= p->seq[b->superframe_slot][k];
