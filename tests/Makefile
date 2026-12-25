@@ -14,8 +14,8 @@ BIN := bin
 TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
-# Reed-Solomon margin, symbol timing, channel requests
-P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest frameenc hold
+# Reed-Solomon margin, symbol timing, channel requests, the Phase 2 DUID
+P25_TESTS := msgfix proptest lcchunit framertest symsynctest fmtfuzz chantest wordtest frameenc hold duidtest
 ifeq ($(VOCODER),none)
 P25_TESTS += nombetest
 endif

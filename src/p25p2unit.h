@@ -45,7 +45,8 @@ enum p25p2_duid {
 };
 
 // DUID to the nearest codeword: one bit error is corrected; two only when conf[] makes one of
-// the candidates at distance two clearly the cheapest; a reserved value is P25P2_DUID_UNKNOWN.
+// the candidates at distance two clearly the cheapest, of those that are voice, SACCH, FACCH or
+// LCCH (never DATCH from two errors); a reserved value is P25P2_DUID_UNKNOWN.
 // *errors (may be NULL) gets the bits corrected, -1 when unknown
 int p25p2_duid_decode(uint8_t const bits[P25P2_BURST_BITS],float const conf[P25P2_BURST_DIBITS],int *errors);
 uint8_t p25p2_duid_codeword(int duid);  // the 8 bits as sent, value << 4 | parity
