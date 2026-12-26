@@ -260,8 +260,12 @@ radiod's signal power, noise density and filter edges for the voice channel.
 pcmrecord puts the description in its messages, in each file's attributes and
 in the $d of an \-\-exec command. monitor shows the stream's SSRC (for a group
 call, the talkgroup), the frequency and, from the signal figures, the
-carrier's SNR; it does not show the description, so it shows neither talker
-nor alias. The SNR measures the radio signal, not the decoding.
+carrier's SNR. For a stream whose frequency is not in its repeater database
+it also shows the description, so the talkgroup, the talker and the alias
+appear and change with the call (D turns that off and on while it runs;
+\-D or "description = no" under [display] starts with it off). A monitor
+from before that was added (December 2026) shows neither talker nor alias.
+The SNR measures the radio signal, not the decoding.
 .PP
 Encrypted voice is not decoded. One rule labels voice, and the last word
 wins: a transmission starts clear; a header or encryption sync (Phase 2: MAC
