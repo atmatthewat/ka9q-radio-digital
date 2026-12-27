@@ -29,12 +29,21 @@
 //
 // The DUID. Four information bits in an (8,4,4) code, minimum distance 4 (TIA-102.BBAC 5.4; the
 // parity rows below are its generator matrix, 5.4.1): one error is corrected with certainty, two
-// leave candidates at an equal distance, among which the dibit confidences choose only when they
-// say clearly which. The original standard defines six values (4V, 2V, and SACCH and FACCH each
-// scrambled or not, 5.4.1); this code also takes 13 (LCCH, which TIA-102.BBAC-A adds, Table 13,
-// p.25) and 10, which that table keeps reserved and sdrtrunk names a scrambled Motorola data
+// leave four candidates at an equal distance, among which the bits' confidences choose only when
+// they say clearly which. The original standard defines six values (4V, 2V, and SACCH and FACCH
+// each scrambled or not, 5.4.1); this code also takes 13 (LCCH, which TIA-102.BBAC-A adds, Table
+// 13, p.25) and 10, which that table keeps reserved and sdrtrunk names a scrambled Motorola data
 // channel, DATCH (DataUnitID.java; Dennis Sheirer, GPL-3). A decode to any other value, like a
 // decode that fails, is P25P2_DUID_UNKNOWN.
+// Two things decide how many two-error words are corrected (tests/p25/duidtest.c measures them):
+// - Each of the eight bits has its own confidence. The two bits of a dibit are decided on
+//   different axes, and a symbol near one axis is a doubtful bit beside a sure one. With one
+//   confidence for the dibit, the smaller of the two, a candidate that turns over the sure bit
+//   looks as cheap as the one that turns over the doubtful bit, and the choice is unclear.
+// - Only voice, SACCH, FACCH and LCCH are weighed (duid_soft_candidate()). A value nothing sends,
+//   or one almost nothing sends and nothing here decodes (DATCH), neither wins nor makes the
+//   choice look unclear. LCCH stays in because it is every burst of a control channel, and one
+//   chosen wrongly still has a CRC-16 to pass before anything is done with it.
 //
 // The ISCH. Nine information bits in a (40,9,16) code with a fixed offset added to every codeword,
 // so that a coset of the code is sent (TIA-102.BBAC 5.5: Isch_generator and Isch_offset are its
@@ -74,8 +83,11 @@
 
 // ---------------- DUID ----------------
 
-// Burst bits holding the DUID codeword, msb first, and the dibit each falls in
-static int const Duid_bits[8] = { 0, 1, 74, 75, 244, 245, 318, 319 };
+// Burst bits holding the DUID codeword, msb first
+static int const Duid_bits[P25P2_DUID_BITS] = { 0, 1, 74, 75, 244, 245, 318, 319 };
+int p25p2_duid_bit(int i){
+  return i >= 0 && i < P25P2_DUID_BITS ? Duid_bits[i] : -1;
+}
 // A two-error correction needs the cheapest candidate cheaper than the next by this much,
 // in units of one fully confident bit
 static float const Duid_soft_margin = 0.5f;
@@ -106,7 +118,11 @@ static bool duid_defined(int v){
     return false;
   }
 }
-int p25p2_duid_decode(uint8_t const bits[P25P2_BURST_BITS],float const conf[P25P2_BURST_DIBITS],int *errors){
+// What a two-error correction may choose: see the top of the file
+static bool duid_soft_candidate(int v){
+  return duid_defined(v) && v != P25P2_DUID_DATCH_S;
+}
+int p25p2_duid_decode(uint8_t const bits[P25P2_BURST_BITS],float const conf[P25P2_DUID_BITS],int *errors){
   assert(bits != NULL);
   if(errors != NULL)
     *errors = -1;
@@ -122,10 +138,12 @@ int p25p2_duid_decode(uint8_t const bits[P25P2_BURST_BITS],float const conf[P25P
       best_hard = hard;
       best_index = c;
     }
+    if(!duid_soft_candidate(c))
+      continue;
     float soft = 0;
     for(int i=0; i < 8; i++)
       if((diff >> (7 - i)) & 1)
-	soft += conf != NULL ? conf[Duid_bits[i] / 2] : 1.0f;
+	soft += conf != NULL ? conf[i] : 1.0f;
     if(soft < best_soft){
       second_soft = best_soft;
       best_soft = soft;

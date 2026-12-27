@@ -1013,3 +1013,7 @@ struct softdibit make_softdibit(float complex z){
   sd.confidence = c > 1 ? 1 : c;
   return sd;
 }
+float softdibit_bit_confidence(struct softdibit const *sd,int bit){
+  float const c = fabsf(bit ? cosf(sd->phase) : sinf(sd->phase)) * M_SQRT2f;
+  return c > 1 ? 1 : c;
+}
