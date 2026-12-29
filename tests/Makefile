@@ -11,7 +11,7 @@ SRC := $(TOP)/src
 # ours ahead of ka9q-radio's: a checkout of it may still hold older copies of these files
 override CPPFLAGS := -iquote $(SRC) -iquote $(TOP)/tests $(CPPFLAGS)
 BIN := bin
-TESTLIBS := $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
+TESTLIBS := $(SRC)/libysf.a $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
 # Reed-Solomon margin, symbol timing, channel requests
@@ -33,6 +33,9 @@ DMR_TESTS := rule burstf_form capmax_alias lc_privacy mbc_opcode xpt_grant mnis_
 # nxdn/: the tracker, talker aliases, and the receiver on signals from a generator written from
 # the NXDN specification (nxdngen.c)
 NXDN_TESTS := trunk alias rx hold
+# ysf/: the channel coding, the receiver and ysfd's call log on signals from a generator written apart
+# from the decoder (ysfgen.c). ysf-framedump (not run here) reads a recording
+YSF_TESTS := fec rx calls
 
 # chanctl/: asking radiod for channels without touching anyone else's, against a stand-in radiod
 # (fakeradiod.c), and the channels of a configuration file. The dmr tests that follow calls use it too
@@ -44,7 +47,7 @@ FAKERADIOD := $(BIN)/fakeradiod.o
 # tree with it
 VOCODER_TESTS := seam
 
-TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) \
+TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) $(addprefix ysf-,$(YSF_TESTS)) \
 	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS))
 
 .PHONY: test clean
@@ -81,6 +84,13 @@ $(BIN)/builder.o: dmr/unit/builder.c dmr/unit/builder.h | $(BIN)
 $(BIN)/nxdn-rx: nxdn/rx.c $(BIN)/nxdngen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 
+$(addprefix $(BIN)/ysf-,$(YSF_TESTS)): $(BIN)/ysf-%: ysf/%.c $(BIN)/ysfgen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+$(BIN)/ysf-%: ysf/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+# The generator is the yardstick: built without the fast math the decoders use
+$(BIN)/ysfgen.o: ysf/ysfgen.c ysf/ysfgen.h | $(BIN)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off -c -o $@ $<
 $(BIN)/nxdn-%: nxdn/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 

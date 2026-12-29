@@ -5,6 +5,7 @@
 src/p25d
 src/dmrd
 src/nxdnd
+src/ysfd
 src/vocoder.id
 src/version.id
 service/*.service
