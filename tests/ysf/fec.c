@@ -294,6 +294,53 @@ int main(void){
     in[12] = 9 + 28;
     resum(in); // (the sum right: what is tested is the field)
     CHECK(!ysf_dn_position(&p,in),"longitude minutes byte 37 accepted");
+    // A Yaesu FTX-1's (firmware of December 2026), set to 44.00 S 55.00 E and to 44 12.34 S 55 06.78 E
+    // (it keeps whole seconds: 12.33, 06.76): its longitude's degrees as d - 100 + 28 in 8 bits with
+    // the +100 flag, its minutes plus 28 even under 10
+    {
+      static uint8_t const ftx1[2][YSF_GPS_OCTETS] = {
+        { 0x0a, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+          0x30, 0xef, 0x1c, 0x1c, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0x9d },
+        { 0x17, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x51, 0x32, 0x53,
+          0x33, 0xef, 0x22, 0x68, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0x05 },
+      };
+      CHECK(ysf_dn_position(&p,ftx1[0]) && p.latitude == -44.0 && p.longitude == 55.0,"FTX-1 position: %.5f %.5f",
+            p.latitude,p.longitude);
+      CHECK(ysf_dn_position(&p,ftx1[1]) && fabs(p.latitude + (44 + 12.33 / 60)) < 1e-9
+            && fabs(p.longitude - (55 + 6.76 / 60)) < 1e-9,"FTX-1 position with minutes: %.5f %.5f",p.latitude,p.longitude);
+      // Its degrees across 0 to 99 (bytes 184-255 and 0-27), and minutes 0 to 59
+      for(int deg=0; deg < 100; deg++){
+        memcpy(in,ftx1[0],YSF_GPS_OCTETS);
+        in[11] = (uint8_t)(deg - 100 + 28);
+        in[12] = (uint8_t)(deg % 60 + 28);
+        resum(in);
+        bool const ok = ysf_dn_position(&p,in);
+        CHECK(ok && fabs(p.longitude - (deg + (deg % 60) / 60.0)) < 1e-9,"FTX-1 longitude %d: %s %.6f",deg,
+              ok ? "" : "none",p.longitude);
+      }
+      // Not without the +100 flag, not a byte between the two forms, not minutes 60 in its form
+      memcpy(in,ftx1[0],YSF_GPS_OCTETS);
+      in[9] = '0';
+      resum(in);
+      CHECK(!ysf_dn_position(&p,in),"FTX-1 degrees without the +100 flag accepted");
+      memcpy(in,ftx1[0],YSF_GPS_OCTETS);
+      in[11] = 150;
+      resum(in);
+      CHECK(!ysf_dn_position(&p,in),"longitude byte 150 accepted");
+      memcpy(in,ftx1[0],YSF_GPS_OCTETS);
+      in[12] = 60 + 28;
+      resum(in);
+      CHECK(!ysf_dn_position(&p,in),"FTX-1 minutes 60 accepted");
+      memcpy(in,ftx1[0],YSF_GPS_OCTETS);
+      in[2] = 0x61; // (Codex: its form in a message not said to be a position)
+      resum(in);
+      CHECK(!ysf_dn_position(&p,in),"FTX-1 form in a 22 61 message accepted");
+      // Its message without a position: none
+      uint8_t const ftx1_none[YSF_GPS_OCTETS] = {
+        0x14, 0x22, 0x61, 0x5f, 0x36, 0x03, 0x2f, 0x14, 0x22, 0x61, 0x5f, 0x36, 0x03, 0x2f, 0x14, 0x22, 0x61, 0x5f, 0x36, 0x03,
+      };
+      CHECK(!ysf_dn_position(&p,ftx1_none),"FTX-1 without a position: a position");
+    }
     // A custom message's digits 'A'-'J' in the first three: the same position (T5P00P as E5A00P)
     memcpy(in,dm32,YSF_GPS_OCTETS);
     in[5] = 'E'; in[7] = 'A';

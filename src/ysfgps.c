@@ -8,8 +8,9 @@
 //   a  | short    | b  | Mic-E latitude    | longitude| speed and| ?  | end| the sum of
 //      | position |    |                   |          | course   |    |    | all before
 //
-// a: counts the radio's transmissions (00, 01, 02 ...); b: the radio's model, it seems. Without a position the DM32UV sends 22 61 in octets 1
-// and 2 and no frame 7.
+// a: counts the radio's transmissions (00, 01, 02 ...); b: the radio's model, it seems (a Yaesu
+// FTX-1 sends 36). Without a position the DM32UV sends 22 61 in octets 1 and 2 and no frame 7; the
+// FTX-1 sends a short message (NN 22 61 5f 36 03 and its sum) over and over in frames 6 and 7.
 //
 // Octets 5 to 10 are the destination field of an APRS Mic-E position, octets 11 to 16 the start of
 // its information field, as in APRS Protocol Reference 1.0.1, chapter 10. Six characters '0'-'9'
@@ -18,17 +19,27 @@
 // says, in the 4th, the latitude is north, in the 5th, the longitude is 100 degrees more, in the
 // 6th, it is west. Then the longitude's degrees, minutes and hundredths, each plus 28, with the
 // spec's rules for degrees 0-9 and 100-109 and minutes 0-9 (so that degrees and minutes are never
-// sent under 10). Speed, course and octet 17 are not decoded. Mic-E's position ambiguity (digits
+// sent under 10). Speed, course and octet 17 are not decoded.
+//
+// A Yaesu FTX-1 (firmware of December 2026) sends the longitude otherwise: the +100 flag always,
+// the degrees as d - 100 + 28 in 8 bits (55 as 0xef, 99 as 0x1b), and the minutes as m + 28 even
+// under 10. Its degrees are taken back as (byte - 28 + 100) modulo 256, and its minutes as they
+// are, only when the flag is set, the degree byte is one the spec never sends (0-27 or 184-255),
+// and octets 1 and 2 are 22 62 (as both radios' positions are), so a position sent as the spec
+// says is read as it always was. Seen only for longitudes
+// east and under 100 degrees: 44 12.34 S 55 06.78 E came as T4Q2S3 ef 22 68 (12.33 and 06.76: the
+// radio keeps whole seconds). Mic-E's position ambiguity (digits
 // 'L', 'Z' and 'K') is not accepted: a radio's own fix has none.
 //
 // The message ends with 03 and the 8-bit sum of every octet up to it, which must match: the halves
 // each pass their own CRC, and the sum says they are one message. The end is looked for after the
 // longitude (octets 14 to 18), the last 03 there whose sum matches and after which the frame is
 // zeros, as a radio's message may be shorter than the DM32UV's (zero padding is assumed: no shorter
-// one has been recorded). Octets 1 and 2 are not checked: one radio's are known, and what
-// follows is checked as Mic-E and by the sum.
+// one has been recorded). Octets 1 and 2 are not checked for a position sent as the spec says
+// (what follows is checked as Mic-E and by the sum), only for the FTX-1's form below.
 //
-// Written from the APRS spec and checked against a DM32UV set to 45.00 S 78.00 W (tests/ysf/fec.c).
+// Written from the APRS spec and checked against a DM32UV set to 45.00 S 78.00 W and an FTX-1 set to
+// 44.00 S 55.00 E and 44 12.34 S 55 06.78 E (tests/ysf/fec.c).
 // (MMDVM's YSFGateway, by Jonathan Naylor G4KLX, also reads positions from these frames, for APRS.)
 #include <stdbool.h>
 #include <stdint.h>
@@ -83,16 +94,25 @@ bool ysf_dn_position(struct ysf_position *p,uint8_t const in[YSF_GPS_OCTETS]){
   int lon_deg = info[0] - 28;
   int lon_min = info[1] - 28;
   int const lon_hun = info[2] - 28;
-  if(lon_deg < 10 || lon_deg > 99 || lon_min < 10 || lon_min > 69 || lon_hun < 0 || lon_hun > 99)
+  if(lon_hun < 0 || lon_hun > 99)
     return false;
-  if(flag[4])
-    lon_deg += 100;
-  if(lon_deg >= 180 && lon_deg <= 189)
-    lon_deg -= 80;
-  else if(lon_deg >= 190 && lon_deg <= 199)
-    lon_deg -= 190;
-  if(lon_min >= 60)
-    lon_min -= 60; // minutes 0-9 are sent as 60-69 (and so the degrees are 0 to 179)
+  if(flag[4] && (info[0] < 28 || info[0] >= 184) && in[1] == 0x22 && in[2] == 0x62){
+    // The FTX-1's: degrees 0 to 99, minutes as they are
+    lon_deg = (info[0] - 28 + 100) & 0xff;
+    if(lon_min < 0 || lon_min > 59)
+      return false;
+  } else {
+    if(lon_deg < 10 || lon_deg > 99 || lon_min < 10 || lon_min > 69)
+      return false;
+    if(flag[4])
+      lon_deg += 100;
+    if(lon_deg >= 180 && lon_deg <= 189)
+      lon_deg -= 80;
+    else if(lon_deg >= 190 && lon_deg <= 199)
+      lon_deg -= 190;
+    if(lon_min >= 60)
+      lon_min -= 60; // minutes 0-9 are sent as 60-69 (and so the degrees are 0 to 179)
+  }
 
   double lat = lat_deg + (lat_min + lat_hun / 100.0) / 60.0;
   double lon = lon_deg + (lon_min + lon_hun / 100.0) / 60.0;
