@@ -33,6 +33,7 @@ struct run {
   int number_wrong;       // frames whose number isn't their place less the first's
   bool have_base;
   long number_base;
+  struct dstar_framer_counters counters; // the framer's, at the end
   long slip_at;           // the transmitter slipped: from this bit on, 'slip' bits earlier (dropped; less
   int slip;               // than 0, inserted)
 };
@@ -168,6 +169,9 @@ static void transmit(struct run *u,struct trial const *t){
   dstar_rx_set_lock_handler(rx,on_lock,u);
   for(long i=0; i < count; i += 384) // 20 ms blocks, as radiod sends them
     dstar_rx_samples(rx,iq + i,(int)(count - i < 384 ? count - i : 384));
+  struct dstar_rx_status st;
+  dstar_rx_get_status(rx,&st);
+  u->counters = st.framer;
   delete_dstar_rx(rx);
   free(iq);
 }
@@ -264,9 +268,12 @@ static void checks_run(void){
     for(int i=63; i < Frames; i++)
       after += u->ok[i];
     CHECK(u->locks == 1 && u->losses == 1 && u->ends == 1 && u->end_bit_wrong == 0 && after == Frames - 63 && lost <= 13
-          && u->index_wrong == 0 && u->number_wrong == 0,"a slip of %d bits%s: locks %d, losses %d, ends %d (%d misplaced), "
-          "%d of %d after, %d lost, %d misplaced, %d misnumbered",s,t.silence ? " in silence" : "",u->locks,u->losses,u->ends,
-          u->end_bit_wrong,after,Frames - 63,lost,u->index_wrong,u->number_wrong);
+          && u->index_wrong == 0 && u->number_wrong == 0
+          && (abs(s) <= 2 || u->counters.slips + u->counters.hunts >= 1), // (2 bits: the sync window's drift)
+          "a slip of %d bits%s: locks %d, losses %d, ends %d (%d misplaced), "
+          "%d of %d after, %d lost, %d misplaced, %d misnumbered, %llu hunts %llu slips",s,t.silence ? " in silence" : "",u->locks,
+          u->losses,u->ends,u->end_bit_wrong,after,Frames - 63,lost,u->index_wrong,u->number_wrong,
+          (unsigned long long)u->counters.hunts,(unsigned long long)u->counters.slips);
   }
 
   // Noise: Es/N0 10 dB, nearly all headers and frames

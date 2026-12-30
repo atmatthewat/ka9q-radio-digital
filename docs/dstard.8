@@ -11,8 +11,8 @@ dstard listens to one or more multicast groups carrying complex baseband (I/Q)
 channels from radiod and decodes every D-STAR (DV, GMSK) channel on them, each
 channel in its own thread. It logs every call with the callsigns of its radio
 header (source and its suffix, destination, and the two repeaters), its flags,
-and from the slow data the text message and the position (D-PRS or NMEA) if the
-radio sends them.
+and from the slow data the text message, the position (D-PRS or NMEA) and an
+Icom radio's GPS message if the radio sends them.
 .PP
 The speech (AMBE) can be sent as 8 kHz RTP audio streams that monitor plays and
 pcmrecord records (when dstard is built with a vocoder that has D-STAR's AMBE:

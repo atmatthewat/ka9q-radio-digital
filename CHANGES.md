@@ -13,7 +13,8 @@ version 1.0 these may change from one version to the next.
   decoders, described `YSF` and the call's source.
 - *dstard* (new): D-STAR voice. Its log lines are **CALL_START**, **CALL_UPDATE** and **CALL_END** with the
   header's callsigns (**src**, with its suffix after a `/`; **dest**; **rpt1** and **rpt2**), its **flags** when
-  any is set, and from the slow data the text message (**msg**) and the position (**lat**, **lon**); its speech
+  any is set, and from the slow data the text message (**msg**), an Icom radio's GPS message (**gpsmsg**) and the
+  position (**lat**, **lon**; a D-PRS position whose sender is not the caller is dropped); its speech
   streams are those of the other decoders, described `D-STAR` and the call's source.
 - `vocoder.h` has a third codec, **VOCODER_AMBE**: D-STAR's AMBE, 48 information bits a frame, which the
   mbelib back end decodes. A back end of your own that lacks it says so as for any codec it lacks: NULL from

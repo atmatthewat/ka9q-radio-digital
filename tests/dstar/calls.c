@@ -232,6 +232,33 @@ int main(void){
     CHECK(strcmp(l,"CALL_UPDATE src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT lat=-45.00000 lon=-78.00000") == 0,
           "position: \"%s\"",l);
   }
+  // The D-PRS packet's sender: the call's station with an SSID is the call's; another is not, and its
+  // position is dropped
+  for(int k=0; k < 2; k++){
+    char gps[128];
+    dprs(gps,sizeof gps,k == 0 ? "N0CALL-9>APRS:!4500.00S/07800.00W>" : "N1CALL-9>APRS:!4500.00S/07800.00W>");
+    struct slow_content const c = { (uint8_t const *)1, NULL, gps };
+    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",true,0,63,true,&c);
+    decode(bits,n,log,sizeof log);
+    printf("-- position from %s\n%s",k == 0 ? "the caller, an SSID" : "another",log);
+    line(log,"CALL_END",l,sizeof l);
+    CHECK((strstr(l," lat=-45.00000 lon=-78.00000 ") != NULL) == (k == 0),"position from %s: \"%s\"",
+          k == 0 ? "the caller" : "another",l);
+  }
+  // An Icom radio's GPS message (NMEA mode): logged, if its callsign is the call's station
+  for(int k=0; k < 2; k++){
+    char const *gps = k == 0 ? "N0CALL  ,hi \"there\"          \r" : "N1CALL  ,hi there            \r";
+    struct slow_content const c = { (uint8_t const *)1, NULL, gps };
+    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",true,0,63,true,&c);
+    decode(bits,n,log,sizeof log);
+    printf("-- GPS message from %s\n%s",k == 0 ? "the caller" : "another",log);
+    line(log,"CALL_END",l,sizeof l);
+    if(k == 0)
+      CHECK(strcmp(l,"CALL_END src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT gpsmsg=\"hi 'there'\" end after 1.3 s, 1.3 s of voice") == 0,
+            "GPS message: \"%s\"",l);
+    else
+      CHECK(strstr(l,"gpsmsg") == NULL && count(log,"CALL_UPDATE") == 0,"GPS message from another: \"%s\"",l);
+  }
   // No end: the call ends when the lock is lost
   {
     long const n = transmission(bits,0,"N0CALL","","CQCQCQ",true,0,50,false,&none);

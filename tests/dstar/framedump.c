@@ -69,7 +69,10 @@ static void on_frame(void *arg,struct dstar_received const *r){
   if(got & DSTAR_SLOW_MESSAGE)
     printf("         message \"%s\"\n",Slow.message);
   if(got & DSTAR_SLOW_POSITION)
-    printf("         position %.5f %.5f\n",Slow.gps.latitude,Slow.gps.longitude);
+    printf("         position %.5f %.5f%s%s\n",Slow.gps.latitude,Slow.gps.longitude,Slow.gps.source[0] != '\0' ? " from " : "",
+           Slow.gps.source);
+  if(got & DSTAR_SLOW_GPS_MESSAGE)
+    printf("         GPS message \"%s\" from %s\n",Slow.gps.message,Slow.gps.message_source);
   if(Speech != NULL && Vocoder != NULL){
     int16_t pcm[P25_AUDIO_FRAME];
     // as dstaraudio.c: noise, or c0 known wrong, concealed as a lost frame

@@ -15,7 +15,8 @@ enum {
   // What a frame completed (dstar_slow_frame()'s result, or'ed)
   DSTAR_SLOW_HEADER = 1,        // the header, its CRC passed: dstar_slow.header
   DSTAR_SLOW_MESSAGE = 2,       // the text message: dstar_slow.message
-  DSTAR_SLOW_POSITION = 4,      // a position: dstar_slow.gps
+  DSTAR_SLOW_POSITION = 4,      // a position: dstar_slow.gps (its sender, if D-PRS: gps.source)
+  DSTAR_SLOW_GPS_MESSAGE = 8,   // an Icom GPS message: dstar_slow.gps.message, gps.message_source
 };
 
 struct dstar_slow {

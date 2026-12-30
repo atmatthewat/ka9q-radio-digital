@@ -99,17 +99,21 @@ struct decoder {
   char src[CALLSIGN + 1],suffix[SUFFIX + 1],dest[CALLSIGN + 1],rpt1[CALLSIGN + 1],rpt2[CALLSIGN + 1];
   uint8_t flags[3];
   char message[DSTAR_MESSAGE + 1];
+  char gps_message[DSTAR_GPS_MESSAGE + 1]; // an Icom radio's, from its NMEA mode
   bool have_position;
   double latitude,longitude;
   struct dstar_slow slow;    // the call's slow data
   // A message and position from the slow data that may not be this call's: until a slow-data header
   // says the station is the call's (or the call ends) they could be another's, whose header and this
-  // call's end were missed. Taken into the call then, dropped if the header names another station
-  bool pending_message,pending_position;
+  // call's end were missed. Taken into the call then, dropped if the header names another station. A
+  // D-PRS position and an Icom GPS message name their sender: dropped too if it is not the call's
+  bool pending_message,pending_position,pending_gps_message;
   char next_message[DSTAR_MESSAGE + 1];
   double next_latitude,next_longitude;
+  char next_position_source[DSTAR_GPS_CALL + 1]; // "": NMEA, which names nobody
+  char next_gps_message[DSTAR_GPS_MESSAGE + 1],next_gps_message_source[9];
 
-  uint64_t frames,headers,calls; // for the status line
+  uint64_t frames,erased,headers,calls; // for the status line
 };
 
 // Command line params
@@ -432,6 +436,8 @@ static void call_text(struct decoder const *dp,char *out,size_t size){
     n += snprintf(out + n,size - (size_t)n," flags=%02x%02x%02x",dp->flags[0],dp->flags[1],dp->flags[2]);
   if(n >= 0 && (size_t)n < size && dp->message[0] != '\0')
     n += snprintf(out + n,size - (size_t)n," msg=\"%s\"",dp->message);
+  if(n >= 0 && (size_t)n < size && dp->gps_message[0] != '\0')
+    n += snprintf(out + n,size - (size_t)n," gpsmsg=\"%s\"",dp->gps_message);
   if(n >= 0 && (size_t)n < size && dp->have_position){
     char lat[24],lon[24];
     snprintf(out + n,size - (size_t)n," lat=%s lon=%s",degrees(lat,sizeof lat,dp->latitude),
@@ -449,10 +455,19 @@ static int64_t call_time(struct decoder const *dp,double seconds){
   return dp->call_start + llrint(1e9 * (seconds - dp->call_start_rx));
 }
 static void call_event(struct decoder *dp,double rx_time,char const *what){
-  char text[256];
+  char text[384];
   call_text(dp,text,sizeof text);
   decoder_event(dp,call_time(dp,rx_time),"%s %s",what,text);
   set_description(dp);
+}
+// Whether a sender a GPS report names (a D-PRS packet's, its SSID included; an Icom GPS message's) is
+// the call's station, its header's MY: the same callsign, before any SSID or a space. A report that
+// names nobody, or a call whose station is not known, is taken as the call's
+static bool same_station(char const *source,char const *src){
+  if(source[0] == '\0' || src[0] == '\0')
+    return true;
+  size_t const a = strcspn(source,"-"), b = strcspn(src," ");
+  return a == b && memcmp(source,src,a) == 0;
 }
 // The slow data's message and position into the call: true if either changed
 static bool take_pending(struct decoder *dp){
@@ -461,7 +476,12 @@ static bool take_pending(struct decoder *dp){
     strcpy(dp->message,dp->next_message);
     changed = true;
   }
-  if(dp->pending_position){
+  if(dp->pending_gps_message && same_station(dp->next_gps_message_source,dp->src)
+     && strcmp(dp->next_gps_message,dp->gps_message) != 0){
+    strcpy(dp->gps_message,dp->next_gps_message);
+    changed = true;
+  }
+  if(dp->pending_position && same_station(dp->next_position_source,dp->src)){
     // Only a move the 5 decimals logged show is news, measured from the position last logged (so a
     // slow drift adds up)
     if(!dp->have_position || lround(dp->next_latitude * 1e5) != lround(dp->latitude * 1e5)
@@ -472,7 +492,7 @@ static bool take_pending(struct decoder *dp){
       changed = true;
     }
   }
-  dp->pending_message = dp->pending_position = false;
+  dp->pending_message = dp->pending_position = dp->pending_gps_message = false;
   return changed;
 }
 static void end_call(struct decoder *dp,char const *why){
@@ -480,7 +500,7 @@ static void end_call(struct decoder *dp,char const *why){
     return;
   take_pending(dp); // nothing said they were another's
   dstar_audio_end(dp->audio);
-  char text[256];
+  char text[384];
   call_text(dp,text,sizeof text);
   decoder_event(dp,call_time(dp,dp->call_last_rx),"CALL_END %s %s after %.1f s, %.1f s of voice",text,why,
                 dp->call_last_rx - dp->call_start_rx + 1e-9 * Frame_ns,dp->voice_frames * 0.02);
@@ -493,10 +513,10 @@ static void start_call(struct decoder *dp,int64_t when,double rx_time){
   dp->call_start = when;
   dp->call_start_rx = dp->call_last_rx = rx_time;
   dp->voice_frames = 0;
-  dp->src[0] = dp->suffix[0] = dp->dest[0] = dp->rpt1[0] = dp->rpt2[0] = dp->message[0] = '\0';
+  dp->src[0] = dp->suffix[0] = dp->dest[0] = dp->rpt1[0] = dp->rpt2[0] = dp->message[0] = dp->gps_message[0] = '\0';
   memset(dp->flags,0,sizeof dp->flags);
   dp->have_position = false;
-  dp->pending_message = dp->pending_position = false;
+  dp->pending_message = dp->pending_position = dp->pending_gps_message = false;
   dstar_slow_reset(&dp->slow);
 }
 // A header's fields into the call: true if any changed
@@ -561,7 +581,8 @@ static void on_frame(void *arg,struct dstar_received const *r){
   if(!dstar_ambe_erased(&a)){
     dp->call_last_rx = r->time;
     dp->voice_frames++;
-  }
+  } else
+    dp->erased++;
 
   int const got = dstar_slow_frame(&dp->slow,r->index,r->bits + DSTAR_AMBE_BITS);
   bool changed = false;
@@ -574,7 +595,15 @@ static void on_frame(void *arg,struct dstar_received const *r){
   if(got & DSTAR_SLOW_POSITION){
     dp->next_latitude = dp->slow.gps.latitude;
     dp->next_longitude = dp->slow.gps.longitude;
+    strcpy(dp->next_position_source,dp->slow.gps.source);
     dp->pending_position = true;
+  }
+  if(got & DSTAR_SLOW_GPS_MESSAGE){
+    // As the log has it: printable already; a quote as '
+    for(int i=0; i <= DSTAR_GPS_MESSAGE; i++)
+      dp->next_gps_message[i] = dp->slow.gps.message[i] == '"' ? '\'' : dp->slow.gps.message[i];
+    strcpy(dp->next_gps_message_source,dp->slow.gps.message_source);
+    dp->pending_gps_message = true;
   }
   if(got & DSTAR_SLOW_HEADER){
     struct dstar_header const header = dp->slow.header;
@@ -585,7 +614,7 @@ static void on_frame(void *arg,struct dstar_received const *r){
       // Another station: its header and the last call's end were missed. What the slow data said
       // since the last header that named the call's station could be either's: dropped, with any
       // blocks half assembled
-      dp->pending_message = dp->pending_position = false;
+      dp->pending_message = dp->pending_position = dp->pending_gps_message = false;
       end_call(dp,"new source");
       start_call(dp,when,r->time);
       take_header(dp,&header);
@@ -606,10 +635,12 @@ static void status_line(struct decoder const *dp){
   struct session const * const sp = dp->sp;
   struct dstar_rx_status st;
   dstar_rx_get_status(dp->rx,&st);
-  decoder_event(dp,0,"status: %s, offset %+.0f Hz, headers %'llu frames %'llu syncs %'llu missed %'llu, calls %'llu, packets %'llu drops %'llu dupes %'llu filled %'llu resyncs %'llu overruns %'llu",
+  decoder_event(dp,0,"status: %s, offset %+.0f Hz, headers %'llu frames %'llu erased %'llu syncs %'llu missed %'llu hunts %'llu slips %'llu faded %'llu, calls %'llu, packets %'llu drops %'llu dupes %'llu filled %'llu resyncs %'llu overruns %'llu",
 		st.frame_locked ? "locked" : "searching",st.afc_offset,
-		(unsigned long long)dp->headers,(unsigned long long)dp->frames,(unsigned long long)st.framer.syncs,
-		(unsigned long long)st.framer.missed_syncs,(unsigned long long)dp->calls,
+		(unsigned long long)dp->headers,(unsigned long long)dp->frames,(unsigned long long)dp->erased,
+		(unsigned long long)st.framer.syncs,(unsigned long long)st.framer.missed_syncs,
+		(unsigned long long)st.framer.hunts,(unsigned long long)st.framer.slips,(unsigned long long)st.framer.faded,
+		(unsigned long long)dp->calls,
 		(unsigned long long)atomic_load(&sp->packets),(unsigned long long)atomic_load(&sp->drops),
 		(unsigned long long)atomic_load(&sp->dupes),(unsigned long long)atomic_load(&sp->filled),
 		(unsigned long long)atomic_load(&sp->resyncs),(unsigned long long)atomic_load(&sp->overruns));

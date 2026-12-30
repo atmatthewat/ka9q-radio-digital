@@ -185,6 +185,7 @@ static bool deliver(struct dstar_framer *f,uint64_t at,int index,bool sync_found
     if(++f->noisy >= Max_noisy){
       int const skipped = (index == 0 ? DSTAR_SUPERFRAME : DSTAR_SUPERFRAME - index) - 1; // to frame 0
       f->hunting = true;
+      f->counters.hunts++;
       f->noisy = 0;
       f->index = 0;
       f->sync_due = at + (uint64_t)(skipped + 1) * DSTAR_FRAME_BITS;

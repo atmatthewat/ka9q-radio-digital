@@ -71,8 +71,10 @@ int dstar_slow_frame(struct dstar_slow *s,int index,uint8_t const bits[DSTAR_SLO
   int const n = s->block[0] & 0x0f;
   switch(type){
   case 3: // GPS
-    if(n >= 1 && n <= 5 && dstar_gps_feed(&s->gps,s->block + 1,n))
-      return DSTAR_SLOW_POSITION;
+    if(n >= 1 && n <= 5){
+      int const got = dstar_gps_feed(&s->gps,s->block + 1,n);
+      return (got & DSTAR_GPS_POSITION ? DSTAR_SLOW_POSITION : 0) | (got & DSTAR_GPS_MESSAGE_LINE ? DSTAR_SLOW_GPS_MESSAGE : 0);
+    }
     return 0;
   case 4:
     return text_block(s,n,s->block + 1);

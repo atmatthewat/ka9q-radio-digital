@@ -133,8 +133,40 @@ static bool aprs_position(char const *info,size_t n,double *lat,double *lon){
   return true;
 }
 
+// ASCII alone, whatever the locale
+static bool upper_or_digit(char c){
+  return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+// An APRS packet's sender, before its '>': a callsign of letters and digits, and an SSID (-0 to -15)
+static bool aprs_source(char const *packet,size_t m,char source[DSTAR_GPS_CALL + 1]){
+  char const *gt = memchr(packet,'>',m);
+  if(gt == NULL)
+    return false;
+  size_t const len = (size_t)(gt - packet);
+  if(len < 1 || len > DSTAR_GPS_CALL)
+    return false;
+  size_t call = len;
+  char const *dash = memchr(packet,'-',len);
+  if(dash != NULL){
+    call = (size_t)(dash - packet);
+    size_t const digits = len - call - 1;
+    if(digits < 1 || digits > 2 || dash[1] < '0' || dash[1] > '9' || (digits == 2 && (dash[2] < '0' || dash[2] > '9'))
+       || (digits == 2 && (dash[1] - '0') * 10 + (dash[2] - '0') > 15) || (digits == 2 && dash[1] == '0'))
+      return false;
+  }
+  if(call < 1 || call > 6)
+    return false;
+  for(size_t i=0; i < call; i++)
+    if(!upper_or_digit(packet[i]))
+      return false;
+  memcpy(source,packet,len);
+  source[len] = '\0';
+  return true;
+}
+
 // D-PRS: the whole of s
-static bool dprs(char const *s,size_t n,double *lat,double *lon){
+static bool dprs(char const *s,size_t n,double *lat,double *lon,char source[DSTAR_GPS_CALL + 1]){
   if(n < 11 || s[9] != ',')
     return false;
   unsigned long want;
@@ -147,7 +179,7 @@ static bool dprs(char const *s,size_t n,double *lat,double *lon){
   if(want != dstar_crc((uint8_t const *)packet,(int)m + 1))
     return false;
   char const *colon = memchr(packet,':',m);
-  if(colon == NULL)
+  if(colon == NULL || !aprs_source(packet,(size_t)(colon - packet),source))
     return false;
   return aprs_position(colon + 1,m - (size_t)(colon + 1 - packet),lat,lon);
 }
@@ -217,18 +249,19 @@ static bool nmea(char const *s,size_t n,double *lat,double *lon){
 }
 
 // One report, the whole of s: its position, if it passes
-static bool report(char const *s,size_t n,double *lat,double *lon){
+static bool report(char const *s,size_t n,double *lat,double *lon,char source[DSTAR_GPS_CALL + 1]){
   if(n > DSTAR_GPS_REPORT)
     return false; // no report is so long
   bool ok = false;
+  source[0] = '\0';
   if(n >= 5 && memcmp(s,"$$CRC",5) == 0)
-    ok = dprs(s,n,lat,lon) && !(*lat == 0 && *lon == 0);
+    ok = dprs(s,n,lat,lon,source) && !(*lat == 0 && *lon == 0);
   else if(n > 6 && s[0] == '$')
     ok = nmea(s,n,lat,lon);
   return ok && fabs(*lat) <= 90 && fabs(*lon) <= 180;
 }
 
-bool dstar_gps_line(char const *s,size_t n,double *latitude,double *longitude){
+bool dstar_gps_line(char const *s,size_t n,double *latitude,double *longitude,char *source){
   size_t starts[Max_starts];
   int ns = 0;
   for(size_t at = n > 0 && s[0] == '$' ? 0 : next_start(s,n,0); at < n; at = next_start(s,n,at + 1)){
@@ -246,10 +279,13 @@ bool dstar_gps_line(char const *s,size_t n,double *latitude,double *longitude){
     for(int j = i + 1; j <= ns; j++){
       size_t const end = j < ns ? starts[j] : n;
       double lat,lon;
-      if(report(s + starts[i],end - starts[i],&lat,&lon)){
+      char from[DSTAR_GPS_CALL + 1];
+      if(report(s + starts[i],end - starts[i],&lat,&lon,from)){
         covered_to = end;
         *latitude = lat;
         *longitude = lon;
+        if(source != NULL)
+          strcpy(source,from);
         found = true;
         break;
       }
@@ -258,18 +294,50 @@ bool dstar_gps_line(char const *s,size_t n,double *latitude,double *longitude){
   return found;
 }
 
-static bool take_line(struct dstar_gps *g){
-  double lat,lon;
-  if(!dstar_gps_line(g->line,g->n,&lat,&lon))
+bool dstar_gps_message_line(char const *s,size_t n,char *callsign,char *message){
+  if(n != 8 + 1 + DSTAR_GPS_MESSAGE || s[8] != ',')
     return false;
-  g->latitude = lat;
-  g->longitude = lon;
-  g->valid = true;
+  // The callsign: letters, digits and '/', from the first character, then spaces
+  int call = 0;
+  while(call < 8 && (upper_or_digit(s[call]) || (call > 0 && s[call] == '/')))
+    call++;
+  if(call < 3)
+    return false;
+  for(int i=call; i < 8; i++)
+    if(s[i] != ' ')
+      return false;
+  int len = DSTAR_GPS_MESSAGE;
+  for(int i=0; i < DSTAR_GPS_MESSAGE; i++)
+    if(s[9 + i] < 0x20 || s[9 + i] > 0x7e)
+      return false;
+  while(len > 0 && s[9 + len - 1] == ' ')
+    len--;
+  if(len == 0)
+    return false;
+  memcpy(callsign,s,(size_t)call);
+  callsign[call] = '\0';
+  memcpy(message,s + 9,(size_t)len);
+  message[len] = '\0';
   return true;
 }
 
-bool dstar_gps_feed(struct dstar_gps *g,uint8_t const *chars,int count){
-  bool got = false;
+static int take_line(struct dstar_gps *g){
+  double lat,lon;
+  char source[DSTAR_GPS_CALL + 1];
+  if(dstar_gps_line(g->line,g->n,&lat,&lon,source)){
+    g->latitude = lat;
+    g->longitude = lon;
+    strcpy(g->source,source);
+    g->valid = true;
+    return DSTAR_GPS_POSITION;
+  }
+  if(dstar_gps_message_line(g->line,g->n,g->message_source,g->message))
+    return DSTAR_GPS_MESSAGE_LINE;
+  return 0;
+}
+
+int dstar_gps_feed(struct dstar_gps *g,uint8_t const *chars,int count){
+  int got = 0;
   for(int i=0; i < count; i++){
     char const c = (char)chars[i];
     if(c == '\r' || c == '\n'){

@@ -41,6 +41,7 @@ struct dstar_framer_counters {
   uint64_t missed_syncs;
   uint64_t ends;
   uint64_t locks,losses;
+  uint64_t hunts;             // runs of frames that looked like noise, after which the next sync was hunted for
   uint64_t faded;             // of the losses, those to frames that looked like noise (and no sync after)
   uint64_t slips;             // frames that looked like noise, then a sync off its place: the count moved
 };

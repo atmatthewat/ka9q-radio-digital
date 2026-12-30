@@ -225,6 +225,56 @@ int main(void){
     dstar_gps_feed(&g,(uint8_t const *)b,(int)strlen(b));
     check(g.valid && near(g.latitude,lat),"a sentence after one cut short");
   }
+  // D-PRS names its sender; NMEA nobody
+  {
+    struct dstar_gps g;
+    dstar_gps_reset(&g);
+    dprs(a,"N0CALL-9>API705,DSTAR*:!4500.00S/07800.00W>");
+    snprintf(b,Size,"%s\r",a);
+    int const got = dstar_gps_feed(&g,(uint8_t const *)b,(int)strlen(b));
+    check(got == DSTAR_GPS_POSITION && strcmp(g.source,"N0CALL-9") == 0,"D-PRS: its sender");
+    nmea(a,"GPRMC,123519,A,4250.1234,N,07836.4567,W,0,0,211126,,,A");
+    snprintf(b,Size,"%s\r",a);
+    dstar_gps_feed(&g,(uint8_t const *)b,(int)strlen(b));
+    check(g.valid && g.source[0] == '\0',"NMEA: no sender");
+    static char const *const Bad[] = { "n0call>APRS", "N0CALLXX>APRS", "N0CALL-16>APRS", "N0CALL-05>APRS", "N0CALL->APRS",
+      ">APRS", "N0-CALL>APRS" };
+    for(size_t i=0; i < sizeof Bad / sizeof Bad[0]; i++){
+      char packet[64];
+      snprintf(packet,sizeof packet,"%s,DSTAR*:!4500.00S/07800.00W>",Bad[i]);
+      dprs(a,packet);
+      double lat,lon;
+      char source[DSTAR_GPS_CALL + 1];
+      snprintf(c,Size,"D-PRS from \"%s\": not a sender, not taken",Bad[i]);
+      check(!dstar_gps_line(a,strlen(a),&lat,&lon,source),c);
+    }
+  }
+  // An Icom GPS message line (NMEA mode): exactly a callsign in 8, a comma, the message in 20
+  {
+    struct dstar_gps g;
+    dstar_gps_reset(&g);
+    char const *line = "N0CALL  ,hello there         \r";
+    int got = 0;
+    for(size_t i=0; i < strlen(line); i += 5)
+      got |= dstar_gps_feed(&g,(uint8_t const *)line + i,(int)(strlen(line) - i < 5 ? strlen(line) - i : 5));
+    check(got == DSTAR_GPS_MESSAGE_LINE && strcmp(g.message,"hello there") == 0 && strcmp(g.message_source,"N0CALL") == 0,
+          "Icom GPS message");
+    check(!g.valid,"a message is no position");
+    static char const *const Bad[] = {
+      "N0CALL  ,hello there        ",   // 19
+      "N0CALL  ,hello there          ", // 21
+      "N0CALL   hello there         ",  // no comma
+      "N0 CALL ,hello there         ",  // a space inside the callsign
+      "n0call  ,hello there         ",
+      "N0CALL  ,                    ",  // nothing said
+      "N0CALL  ,hello\001there         ",
+    };
+    for(size_t i=0; i < sizeof Bad / sizeof Bad[0]; i++){
+      char call[9],message[DSTAR_GPS_MESSAGE + 1];
+      snprintf(c,Size,"not an Icom GPS message: \"%s\"",Bad[i]);
+      check(!dstar_gps_message_line(Bad[i],strlen(Bad[i]),call,message),c);
+    }
+  }
   printf("%s: %d checks, %d failed\n",failures == 0 ? "passed" : "FAILED",checks,failures);
   return failures != 0;
 }
