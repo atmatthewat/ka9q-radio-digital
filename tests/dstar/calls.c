@@ -196,11 +196,15 @@ int main(void){
     line(log,"CALL_END",l,sizeof l);
     CHECK(strcmp(l,"CALL_END src=N0CALL/TEST dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT msg=\"Hello from N0CALL\" end after 1.3 s, "
           "1.3 s of voice") == 0,"whole: \"%s\"",l);
-    CHECK(Audio_stats.spurts == 1 && Audio_stats.frames == 63 && Audio_stats.repeats == 0 && Audio_stats.muted == 0
-          && Audio_stats.lost == 0,
-          "whole: voice %llu spurts, %llu frames, %llu repeats, %llu muted, %llu lost",(unsigned long long)Audio_stats.spurts,
-          (unsigned long long)Audio_stats.frames,(unsigned long long)Audio_stats.repeats,(unsigned long long)Audio_stats.muted,
-          (unsigned long long)Audio_stats.lost);
+    if(p25_vocoder_name(P25_CODEC_AMBE) == NULL)
+      printf("-- whole: no vocoder, voice not tested\n");
+    else {
+      CHECK(Audio_stats.spurts == 1 && Audio_stats.frames == 63 && Audio_stats.repeats == 0 && Audio_stats.muted == 0
+            && Audio_stats.lost == 0,
+            "whole: voice %llu spurts, %llu frames, %llu repeats, %llu muted, %llu lost",(unsigned long long)Audio_stats.spurts,
+            (unsigned long long)Audio_stats.frames,(unsigned long long)Audio_stats.repeats,(unsigned long long)Audio_stats.muted,
+            (unsigned long long)Audio_stats.lost);
+    }
   }
   // Joined late (no header, from frame 5): the callsigns from the slow data's header
   {
@@ -353,7 +357,8 @@ int main(void){
             "erasures: %llu frames, %llu erased, %llu repeated, %llu muted",(unsigned long long)s.frames,
             (unsigned long long)s.erased,(unsigned long long)s.repeats,(unsigned long long)s.muted);
       dstar_audio_destroy(au);
-    }
+    } else
+      printf("-- erasures: no vocoder, not tested\n");
   }
   // Text from the air that is not a callsign's: quotes and control characters
   {
