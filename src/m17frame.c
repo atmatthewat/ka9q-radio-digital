@@ -49,8 +49,11 @@
 // coded bits within M17_MAX_STREAM_ERRORS), its symbols are on their levels (a preamble after a missed
 // EoT is on its levels, and is no frame); a good frame is delivered and moves the flywheel's timing,
 // level and carrier 0.3 of the way to what it read. A frame whose symbols are the EoT's pattern (at
-// least M17_EOT_MATCH of them), its burst found or not, is the EoT: it is delivered and ends the lock. After M17_LOSS_FRAMES bad
-// frames in a row (240 ms, the time the specification gives a stream without frames) the lock is lost.
+// least M17_EOT_MATCH of them), its burst found or not, is the EoT: it is delivered and ends the lock.
+// An LSF burst as sure as one that opens a candidate (M17_SYNC_THRESHOLD) marks a new transmission
+// even when the LSF's body is lost: it is delivered, a bad frame that failed its CRC. After
+// M17_LOSS_FRAMES bad frames in a row (240 ms, the time the specification gives a stream without
+// frames) the lock is lost.
 // While frames are bad the search runs beside the flywheel, for a transmitter that keyed up with
 // another timing.
 //   The carrier read at a lock, and then 0.3 of each good frame's, goes to the receiver as the
@@ -541,6 +544,12 @@ static void next_frame(struct m17_framer *fr){
     return;
   }
   fr->counters.bad_frames++;
+  if(kind == M17_KIND_LSF && best.quality >= fr->config.sync_threshold){
+    // An LSF's burst, as sure as one that opens a candidate, its body lost (a fade): still a new
+    // transmission's start, delivered as an LSF that failed (lsf_valid false), so that what came before
+    // ends here. The flywheel does not move on it
+    deliver(fr,r);
+  }
   advance(fr);
   if(++fr->bad < M17_LOSS_FRAMES)
     return;

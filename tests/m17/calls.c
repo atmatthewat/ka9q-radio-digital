@@ -429,6 +429,37 @@ int main(void){
     EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=@ALL voice new LSF after 0.5 s, 0.5 s of voice");
     EXPECT("PACKET",0,"PACKET src=? dst=? proto=SMS msg=\"Hi\"");
   }
+  // The same with the second LSF's body gone after its burst (no deviation: an unmodulated carrier, off
+  // every level; a body of noise does the same), after a packet's LSF alone and after a voice call
+  // without its end: still the end of the first
+  for(int stream_first=0; stream_first < 2; stream_first++){
+    uint8_t lsf1[30],lsf2[30];
+    gen_lsf(lsf1,"@ALL","N0CALL",stream_first ? 0x0005 : 0x0000,NULL);
+    long k,second;
+    if(stream_first){
+      gen_lsf(lsf2,"@ALL","AB1CD",0x0003,NULL);
+      k = stream(0,lsf1,true,0,12,false,NULL,0);
+      second = k;
+      k = stream(k,lsf2,true,0,18,true,NULL,0);
+    } else {
+      gen_lsf(lsf2,"@ALL","AB1CD",0x0000,NULL);
+      gen_packet(Symbols,lsf1,(uint8_t const *)"\x05" "Alpha",7);
+      k = second = 2 * 192;
+      k += gen_packet(Symbols + k,lsf2,(uint8_t const *)"\x05" "Hi",4);
+    }
+    for(int i=8; i < 192; i++)
+      Symbols[second + 192 + i] = 0;
+    decode(k,log,sizeof log);
+    printf("-- %s, then an LSF faded\n%s",stream_first ? "voice" : "a packet's LSF",log);
+    if(stream_first){
+      EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=@ALL voice new LSF after 0.5 s, 0.5 s of voice");
+      EXPECT("CALL_UPDATE",0,"CALL_UPDATE src=AB1CD dst=@ALL data");
+      voice(0.48,"voice, then a faded LSF");
+    } else {
+      EXPECT("PACKET",0,"PACKET src=N0CALL dst=@ALL incomplete (new LSF)");
+      EXPECT("PACKET",1,"PACKET src=? dst=? proto=SMS msg=\"Hi\"");
+    }
+  }
   // A call without its end, then noise, all in one block: the lock's loss ends it, not the channel's close
   {
     uint8_t lsf[30];

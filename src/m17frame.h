@@ -55,7 +55,7 @@ struct m17_received {
   float symbols[M17_FRAME_SYMBOLS]; // levels, +-1 and +-3 nominal, the sync burst first
   uint64_t number;    // counts the carrier's frames, lost ones too; jumps by 2 at each lock
   double time;        // seconds of signal from the framer's first sample to the frame's first symbol on the air
-  bool sync_found;
+  bool sync_found;    // (an LSF whose burst alone was read is delivered too: a new transmission's start)
   float carrier;      // Hz, the carrier's offset from the stream's centre
   float deviation;    // Hz, of the outer symbols
   float level_error;  // rms distance of the symbols from their levels; 1 is the distance to a threshold
