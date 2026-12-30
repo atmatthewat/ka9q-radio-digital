@@ -18,7 +18,7 @@ struct vocoder {
 };
 
 char const *vocoder_name(enum vocoder_codec codec){
-  if(codec == VOCODER_IMBE || codec == VOCODER_AMBE2)
+  if(codec == VOCODER_IMBE || codec == VOCODER_AMBE2 || codec == VOCODER_AMBE)
     return PATTERN_NAME;
   return NULL;
 }
@@ -43,9 +43,14 @@ void vocoder_reset(struct vocoder *v){
   v->spoken = 0;
 }
 
+uint8_t Pattern_bits[88];
+int Pattern_nbits;
+
 // A frame is known by its first 16 information bits, msb first
 enum vocoder_take vocoder_frame(struct vocoder *v,uint8_t const *bits,int e0,int et){
   (void)e0; (void)et;
+  Pattern_nbits = v->codec == VOCODER_IMBE ? VOCODER_IMBE_BITS : v->codec == VOCODER_AMBE2 ? VOCODER_AMBE2_BITS : VOCODER_AMBE_BITS;
+  memcpy(Pattern_bits,bits,(size_t)Pattern_nbits);
   uint16_t id = 0;
   for(int i=0; i < 16; i++)
     id = (uint16_t)(id << 1 | (bits[i] & 1));

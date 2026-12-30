@@ -24,7 +24,7 @@ systemd template units named after the input group, and ka9q-radio's own status 
   `libdsp.a` and `libradio.a`, and what those need (iniparser, opus and fftw; libbsd on Linux). The date is
   when `client_status.h` came in, which the decoders read *radiod*'s status with; the build says so when
   ka9q-radio is older.
-- A vocoder, optional: the IMBE and AMBE+2 speech decoding, a back end chosen at build time (see
+- A vocoder, optional: the IMBE, AMBE+2 and AMBE (D-STAR) speech decoding, a back end chosen at build time (see
   [The vocoder](#the-vocoder)). The default is **mbelib** (https://github.com/szechyjs/mbelib) when its
   header `mbelib.h` is found. Without a vocoder the daemons still decode and log everything, and *p25d*
   can still send the vocoder frames themselves (`-F`) for a vocoder of your own.
