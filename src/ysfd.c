@@ -658,14 +658,16 @@ static void on_frame(void *arg,struct ysf_received const *r){
     if(fi == YSF_FI_TERMINATOR && !dp->in_call)
       return; // a terminator alone (another station's too) is the end of a call not heard
     // A terminator's callsigns, for a call with a radio ID but no source yet, could be another
-    // station's (that station's header and radio ID missed, and the call's terminator): not taken
-    if(fi == YSF_FI_TERMINATOR && dp->src[0] == '\0' && dp->radio[0] != '\0')
+    // station (that station's header and radio ID missed, and the call's terminator): not taken,
+    // nor its DG-ID
+    bool const withheld = fi == YSF_FI_TERMINATOR && dp->src[0] == '\0' && dp->radio[0] != '\0';
+    if(withheld)
       csd_dest[0] = csd_src[0] = csd_down[0] = csd_up[0] = '\0';
     bool const fresh = !dp->in_call;
     if(fresh)
       start_call(dp,f,when,r->time);
     bool changed = false;
-    if(!dn){ // (DN's DG-ID is the superframe's, taken with it)
+    if(!dn && !withheld){ // (DN's DG-ID is the superframe's, taken with it)
       changed = !fresh && dp->dgid != ysf_fich_sc(f);
       dp->dgid = ysf_fich_sc(f);
     }

@@ -507,6 +507,17 @@ int main(void){
     CHECK(strstr(log,"src=N1CALL") == NULL,"late entry, another's terminator: its callsign taken");
     CHECK(strstr(log,"CALL_END src=? dest=? radio=AB1CD lat=-45.00000 lon=-78.00000 dgid=12 DN end") != NULL,
           "late entry, another's terminator: the end");
+    // The same, the other station on another DG-ID: the call keeps its own
+    Position = dm32;
+    n = dn_call(symbols,"N0CALL","AB1CD",false,2,6,false);
+    Position = NULL;
+    Dgid = 99;
+    n += dn_call(symbols + (long)n * GEN_FRAME,"N1CALL","EF2GH",false,0,3,true);
+    Dgid = 12;
+    decode(symbols,n,log,sizeof log);
+    printf("-- late entry, another's terminator on another DG-ID\n%s",log);
+    CHECK(strstr(log,"dgid=99") == NULL && strstr(log,"radio=AB1CD lat=-45.00000 lon=-78.00000 dgid=12 DN end") != NULL,
+          "late entry, another's terminator on another DG-ID: its DG-ID taken");
     // Late entry into a station with no radio ID (a position, and nothing to say whose), then
     // another: the position is no one's
     Position = dm32;
