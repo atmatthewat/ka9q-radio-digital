@@ -336,6 +336,22 @@ static int take_line(struct dstar_gps *g){
   return 0;
 }
 
+// Whether a line so far is an Icom GPS message's callsign and comma, its message not yet whole: a '$'
+// in the message is the message's, not a new NMEA sentence
+static bool icom_message_so_far(char const *s,size_t n){
+  if(n < 9 || n >= 8 + 1 + DSTAR_GPS_MESSAGE || s[8] != ',')
+    return false;
+  int call = 0;
+  while(call < 8 && (upper_or_digit(s[call]) || (call > 0 && s[call] == '/')))
+    call++;
+  if(call < 3)
+    return false;
+  for(int i=call; i < 8; i++)
+    if(s[i] != ' ')
+      return false;
+  return true;
+}
+
 int dstar_gps_feed(struct dstar_gps *g,uint8_t const *chars,int count){
   int got = 0;
   for(int i=0; i < count; i++){
@@ -344,7 +360,8 @@ int dstar_gps_feed(struct dstar_gps *g,uint8_t const *chars,int count){
       if(g->n > 0)
         got |= take_line(g);
       g->n = 0;
-    } else if(c == '$' && g->n > 0 && !(g->n == 1 && g->line[0] == '$') && !(g->n >= 2 && g->line[0] == '$' && g->line[1] == '$')){
+    } else if(c == '$' && g->n > 0 && !(g->n == 1 && g->line[0] == '$') && !(g->n >= 2 && g->line[0] == '$' && g->line[1] == '$')
+              && !icom_message_so_far(g->line,g->n)){
       g->line[0] = '$'; // a new NMEA sentence: the last lost its end (a D-PRS packet may hold a '$')
       g->n = 1;
     } else {

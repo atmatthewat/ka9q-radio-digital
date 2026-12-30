@@ -462,10 +462,13 @@ static void call_event(struct decoder *dp,double rx_time,char const *what){
 }
 // Whether a sender a GPS report names (a D-PRS packet's, its SSID included; an Icom GPS message's) is
 // the call's station, its header's MY: the same callsign, before any SSID or a space. A report that
-// names nobody, or a call whose station is not known, is taken as the call's
+// names nobody (NMEA) goes by the headers alone; one that names somebody needs the call's station known
+// and the same
 static bool same_station(char const *source,char const *src){
-  if(source[0] == '\0' || src[0] == '\0')
+  if(source[0] == '\0')
     return true;
+  if(src[0] == '\0')
+    return false;
   size_t const a = strcspn(source,"-"), b = strcspn(src," ");
   return a == b && memcmp(source,src,a) == 0;
 }
@@ -592,13 +595,15 @@ static void on_frame(void *arg,struct dstar_received const *r){
       dp->next_message[i] = dp->slow.message[i] == '"' ? '\'' : dp->slow.message[i];
     dp->pending_message = true;
   }
-  if(got & DSTAR_SLOW_POSITION){
+  // A report naming another station than the call's, known, is not the call's: it doesn't displace one
+  // waiting for the next header (checked again when taken, for a station learned meanwhile)
+  if((got & DSTAR_SLOW_POSITION) && (dp->src[0] == '\0' || same_station(dp->slow.gps.source,dp->src))){
     dp->next_latitude = dp->slow.gps.latitude;
     dp->next_longitude = dp->slow.gps.longitude;
     strcpy(dp->next_position_source,dp->slow.gps.source);
     dp->pending_position = true;
   }
-  if(got & DSTAR_SLOW_GPS_MESSAGE){
+  if((got & DSTAR_SLOW_GPS_MESSAGE) && (dp->src[0] == '\0' || same_station(dp->slow.gps.message_source,dp->src))){
     // As the log has it: printable already; a quote as '
     for(int i=0; i <= DSTAR_GPS_MESSAGE; i++)
       dp->next_gps_message[i] = dp->slow.gps.message[i] == '"' ? '\'' : dp->slow.gps.message[i];

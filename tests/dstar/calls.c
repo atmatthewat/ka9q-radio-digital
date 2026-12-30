@@ -259,6 +259,41 @@ int main(void){
     else
       CHECK(strstr(l,"gpsmsg") == NULL && count(log,"CALL_UPDATE") == 0,"GPS message from another: \"%s\"",l);
   }
+  // The caller's position, then another station's before any header in the slow data (none is sent):
+  // the other's does not displace the caller's
+  {
+    char gps1[128],gps2[128],gps[256];
+    dprs(gps1,sizeof gps1,"N0CALL-9>APRS:!4500.00S/07800.00W>");
+    dprs(gps2,sizeof gps2,"N1CALL-9>APRS:!4400.00S/07700.00W>");
+    snprintf(gps,sizeof gps,"%s%s",gps1,gps2);
+    struct slow_content const c = { NULL, NULL, gps };
+    // (two superframes: the caller's line and the start of the other's, then the rest of the other's)
+    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",true,0,42,true,&c);
+    decode(bits,n,log,sizeof log);
+    printf("-- the caller's position, then another's\n%s",log);
+    line(log,"CALL_END",l,sizeof l);
+    CHECK(strstr(l," lat=-45.00000 lon=-78.00000 ") != NULL,"the caller's position kept: \"%s\"",l);
+  }
+  // Joined late with no header at all: a GPS message and a D-PRS position name a sender no header
+  // confirms, and are not taken; with a '$' in the message, read whole when the header is there
+  for(int k=0; k < 2; k++){
+    char gps[256];
+    if(k == 0){
+      char p[128];
+      dprs(p,sizeof p,"N0CALL-9>APRS:!4500.00S/07800.00W>");
+      snprintf(gps,sizeof gps,"N0CALL  ,Hi                  \r%s",p);
+    } else
+      snprintf(gps,sizeof gps,"N0CALL  ,cost $5             \r");
+    struct slow_content const c = { NULL, NULL, gps };
+    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",k == 1,0,63,true,&c);
+    decode(bits,n,log,sizeof log);
+    printf("-- %s\n%s",k == 0 ? "no header, a GPS message and a position" : "a GPS message with a '$'",log);
+    line(log,"CALL_END",l,sizeof l);
+    if(k == 0)
+      CHECK(strstr(l,"gpsmsg") == NULL && strstr(l,"lat=") == NULL,"no header: \"%s\"",l);
+    else
+      CHECK(strstr(l," gpsmsg=\"cost $5\" ") != NULL,"a '$' in the GPS message: \"%s\"",l);
+  }
   // No end: the call ends when the lock is lost
   {
     long const n = transmission(bits,0,"N0CALL","","CQCQCQ",true,0,50,false,&none);
