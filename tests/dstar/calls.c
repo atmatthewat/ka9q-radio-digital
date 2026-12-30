@@ -334,7 +334,9 @@ int main(void){
   // Frames that are noise, or whose c0 is known wrong, are concealed (repeated), not read: not even
   // a silence code in them
   {
-    struct dstar_audio *au = dstar_audio_create(Audio_group,446576);
+    struct dstar_audio *au = p25_vocoder_name(P25_CODEC_AMBE) != NULL ? dstar_audio_create(Audio_group,446576) : NULL;
+    if(p25_vocoder_name(P25_CODEC_AMBE) != NULL)
+      CHECK(au != NULL,"erasures: no voice output, though there is a vocoder");
     if(au != NULL){
       struct dstar_ambe f;
       memset(&f,0,sizeof f);
