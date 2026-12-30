@@ -1,0 +1,27 @@
+# systemd unit for the M17 decoder
+# The instance is the I/Q multicast group to decode, e.g., systemctl enable --now m17d@m17-iq.local
+# Every channel (SSRC) on the group is decoded; events from all instances are appended to /var/log/m17d.log
+# For voice output add -R, e.g. with systemctl edit: ExecStart= then ExecStart=@sbindir@/m17d -R m17-pcm.local %i
+# To have m17d ask radiod for its channels itself add -f file the same way, e.g. -f /etc/radio/m17d.conf
+
+[Unit]
+Description=M17 decoder %i
+Wants=lan.target
+After=lan.target
+
+[Service]
+User=radio
+Group=radio
+Type=simple
+StandardOutput=append:/var/log/m17d.log
+StandardError=journal
+ExecStart=@sbindir@/m17d %i
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+SyslogIdentifier=m17d@%i
+LogRateLimitBurst=200
+LogRateLimitIntervalSec=20
+
+[Install]
+WantedBy=multi-user.target

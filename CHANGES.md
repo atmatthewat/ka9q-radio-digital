@@ -19,6 +19,13 @@ version 1.0 these may change from one version to the next.
 - `vocoder.h` has a third codec, **VOCODER_AMBE**: D-STAR's AMBE, 48 information bits a frame, which the
   mbelib back end decodes. A back end of your own that lacks it says so as for any codec it lacks: NULL from
   `vocoder_name()` and `vocoder_create()`. Nothing else in the seam changes.
+- *m17d* (new): M17 voice streams and packets. Its log lines are **CALL_START**, **CALL_UPDATE** and
+  **CALL_END** with the link setup's addresses (**src**, **dst**), its type (**voice**, **voice+data**,
+  **data**; **can**, **enc**, **signed**), and from its META the text message (**msg**), the position
+  (**lat**, **lon**, **alt**, **speed**, **bearing**) or extended callsigns (**orig**, **refl**), and a
+  signed stream's **signer**; and **PACKET** with the addresses, **proto**, and an SMS's **msg**. Its speech
+  streams are those of the other decoders, described `M17` and the call's source. It decodes speech with
+  Codec 2 when built with it (`CODEC2=`), whatever the vocoder.
 - `p25audio.h` has `p25_audio_create_pcm()`: a speech stream fed by `p25_audio_pcm()` alone, for a mode with a
   vocoder of its own, whether or not the build has P25's.
 - *dmrd* no longer misses a repeater's short transmissions after another carrier has been heard on the frequency

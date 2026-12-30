@@ -2,12 +2,14 @@
 # Top-level makefile for ka9q-radio-digital: digital mode decoders for ka9q-radio
 # Copyright 2026, Matthew Kaufman, KA6SQG
 #
-#   make                      build p25d, dmrd, nxdnd, ysfd and dstard (ka9q-radio found as ka9q.mk says)
+#   make                      build p25d, dmrd, nxdnd, ysfd, dstard and m17d (ka9q-radio found as ka9q.mk says)
 #   make KA9Q_RADIO=dir       against the ka9q-radio source checkout in dir (default ../ka9q-radio
 #                             when pkg-config doesn't know ka9q-radio)
 #   make test                 the self-tests (no recordings, no radiod)
 #   make VOCODER=...          the vocoder back end: mbelib, none, or a back end's .c file
 #                             (default mbelib if mbelib.h is found, else none; see ka9q.mk)
+#   make CODEC2=yes|no        M17's speech with Codec 2 or without (default yes if codec2/codec2.h
+#                             is found; see ka9q.mk)
 #   make install [DESTDIR=]   the daemons, man pages, systemd units and config examples, where
 #                             ka9q-radio puts its own
 #   make uninstall [DESTDIR=]
@@ -17,10 +19,10 @@
 TOP := $(abspath .)
 include $(TOP)/ka9q.mk
 
-PAGES8 = docs/p25d.8 docs/dmrd.8 docs/nxdnd.8 docs/ysfd.8 docs/dstard.8
-SERVICES = p25d@.service dmrd@.service nxdnd@.service ysfd@.service dstard@.service
-EXAMPLES = p25d.conf dmrd-sites.conf nxdnd-sites.conf ysfd.conf dstard.conf
-FRAGMENTS = p25.conf dmr.conf nxdn.conf ysf.conf dstar.conf
+PAGES8 = docs/p25d.8 docs/dmrd.8 docs/nxdnd.8 docs/ysfd.8 docs/dstard.8 docs/m17d.8
+SERVICES = p25d@.service dmrd@.service nxdnd@.service ysfd@.service dstard@.service m17d@.service
+EXAMPLES = p25d.conf dmrd-sites.conf nxdnd-sites.conf ysfd.conf dstard.conf m17d.conf
+FRAGMENTS = p25.conf dmr.conf nxdn.conf ysf.conf dstar.conf m17.conf
 
 # Every directory install makes, deepest first, for uninstall to remove again when it is left empty
 INSTALL_DIRS = $(pkgdatadir)/examples/fragments $(pkgdatadir)/examples $(pkgdatadir) \

@@ -7,7 +7,9 @@ src/dmrd
 src/nxdnd
 src/ysfd
 src/dstard
+src/m17d
 src/vocoder.id
 src/version.id
+src/codec2.id
 service/*.service
 tests/bin/

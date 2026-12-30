@@ -11,7 +11,7 @@ SRC := $(TOP)/src
 # ours ahead of ka9q-radio's: a checkout of it may still hold older copies of these files
 override CPPFLAGS := -iquote $(SRC) -iquote $(TOP)/tests $(CPPFLAGS)
 BIN := bin
-TESTLIBS := $(SRC)/libdstar.a $(SRC)/libysf.a $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
+TESTLIBS := $(SRC)/libm17.a $(SRC)/libdstar.a $(SRC)/libysf.a $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
 # Reed-Solomon margin, symbol timing, channel requests
@@ -56,8 +56,13 @@ DSTAR_TESTS := fec rx calls gps
 # test); another back end may leave D-STAR out (vocoder.h)
 $(BIN)/dstar-%: override CPPFLAGS += -DAMBE_EXPECTED=$(if $(filter mbelib %vocoder_pattern.c,$(VOCODER)),1,0)
 
+# m17/: the channel coding and link setup data, the receiver on signals from a generator written apart
+# from the decoder (m17gen.c), and m17d's calls. m17-framedump (not run here) reads a recording
+M17_TESTS := fec rx calls
+
 TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) $(addprefix ysf-,$(YSF_TESTS)) \
-	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS)) $(addprefix dstar-,$(DSTAR_TESTS))
+	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS)) $(addprefix dstar-,$(DSTAR_TESTS)) \
+	$(addprefix m17-,$(M17_TESTS))
 
 .PHONY: test clean
 test: $(addprefix run-,$(TESTS))
@@ -69,7 +74,7 @@ run-%: $(BIN)/%
 	@tail -1 $(BIN)/$*.out
 
 LINK = $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(filter-out $(KA9Q_DEPS),$(filter %.o,$^)) $(TESTLIBS) $(KA9Q_LIBS) \
-	$(VOCODER_LIBS) -liniparser $(LDLIBS)
+	$(VOCODER_LIBS) $(CODEC2_LIBS) -liniparser $(LDLIBS)
 
 $(BIN)/p25-%: p25/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
@@ -127,7 +132,14 @@ $(BIN)/dstargen.o: dstar/dstargen.c dstar/dstargen.h | $(BIN)
 $(BIN)/vocoder_pattern.o: vocoder/vocoder_pattern.c | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-# The generator is the yardstick: built without the fast math the decoders use
+$(addprefix $(BIN)/m17-,$(M17_TESTS) framedump): override CPPFLAGS += $(CODEC2_CPPFLAGS)
+$(addprefix $(BIN)/m17-,$(M17_TESTS) framedump): $(BIN)/m17-%: m17/%.c $(BIN)/m17gen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+# The generators are the yardstick: built without the fast math the decoders use
+$(BIN)/m17gen.o: m17/m17gen.c m17/m17gen.h | $(BIN)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off -c -o $@ $<
+
 $(BIN)/nxdngen.o: nxdn/nxdngen.c nxdn/nxdngen.h | $(BIN)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off -c -o $@ $<
 

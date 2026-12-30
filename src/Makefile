@@ -6,7 +6,7 @@
 TOP := $(abspath ..)
 include $(TOP)/ka9q.mk
 
-DAEMONS = p25d dmrd nxdnd ysfd dstard
+DAEMONS = p25d dmrd nxdnd ysfd dstard m17d
 
 ## libraries
 # shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests, the channels
@@ -23,9 +23,11 @@ LIBNXDN = nxdnfec.o nxdnframe.o nxdnmsg.o nxdnrx.o nxdntrunk.o nxdnalias.o nxdna
 LIBYSF = ysffec.o ysfgps.o ysfframe.o ysfrx.o ysfaudio.o
 # D-STAR; its voice uses p25audio.o
 LIBDSTAR = dstarfec.o dstarframe.o dstarrx.o dstargps.o dstarslow.o dstaraudio.o
-LIBS = libdigital.a libp25.a libdmr.a libnxdn.a libysf.a libdstar.a
+# M17; its voice uses p25audio.o, and Codec 2 when there is one (CODEC2 in ka9q.mk)
+LIBM17 = m17fec.o m17frame.o m17rx.o m17audio.o
+LIBS = libdigital.a libp25.a libdmr.a libnxdn.a libysf.a libdstar.a libm17.a
 
-OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) $(LIBYSF) $(LIBDSTAR) p25d.o dmrd.o nxdnd.o ysfd.o dstard.o
+OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) $(LIBYSF) $(LIBDSTAR) $(LIBM17) p25d.o dmrd.o nxdnd.o ysfd.o dstard.o m17d.o
 
 .PHONY: all clean install uninstall
 all: $(DAEMONS) $(LIBS)
@@ -45,12 +47,16 @@ ysfd: ysfd.o libysf.a libp25.a libdigital.a $(KA9Q_DEPS)
 dstard: dstard.o libdstar.a libp25.a libdigital.a $(KA9Q_DEPS)
 	$(CC) $(LDFLAGS) -o $@ dstard.o libdstar.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)
 
+m17d: m17d.o libm17.a libp25.a libdigital.a $(KA9Q_DEPS)
+	$(CC) $(LDFLAGS) -o $@ m17d.o libm17.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) $(CODEC2_LIBS) -liniparser $(LDLIBS)
+
 libdigital.a: $(LIBDIGITAL)
 libp25.a: $(LIBP25)
 libdmr.a: $(LIBDMR)
 libnxdn.a: $(LIBNXDN)
 libysf.a: $(LIBYSF)
 libdstar.a: $(LIBDSTAR)
+libm17.a: $(LIBM17)
 $(LIBS):
 	rm -f $@
 	ar rcs $@ $^
@@ -67,6 +73,15 @@ ifneq ($(shell cat vocoder.id 2>/dev/null),$(VOCODER_ID))
 endif
 vocoder.o: $(VOCODER_SRC) vocoder.id $(KA9Q_HEADERS)
 	$(CC) -iquote $(TOP)/src $(CPPFLAGS) $(VOCODER_CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+# m17audio.o with Codec 2 or without (CODEC2 in ka9q.mk); codec2.id, as vocoder.id, rebuilds it when
+# that changes
+CODEC2_ID := $(strip $(CODEC2) $(CODEC2_LIBS))
+ifneq ($(shell cat codec2.id 2>/dev/null),$(CODEC2_ID))
+  $(shell echo '$(CODEC2_ID)' > codec2.id)
+endif
+m17audio.o: m17audio.c codec2.id $(KA9Q_HEADERS)
+	$(CC) $(CPPFLAGS) $(CODEC2_CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 # What -V says: git's description of this tree and its commit's date, if this directory is a git checkout
 # of its own; else the VERSION file, once git archive has filled it in; else "unknown". version.id holds
@@ -88,7 +103,7 @@ uninstall:
 	rm -f $(addprefix $(DESTDIR)$(sbindir)/,$(DAEMONS))
 
 clean:
-	rm -f *.o *.a *.d $(DAEMONS) vocoder.id version.id
+	rm -f *.o *.a *.d $(DAEMONS) vocoder.id version.id codec2.id
 
 # keep all .o files
 .SECONDARY:
