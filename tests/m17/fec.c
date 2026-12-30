@@ -270,6 +270,26 @@ static void type_and_meta(void){
   CHECK(m17_text_add(&text,meta),"another message");
   m17_text_get(&text,out);
   CHECK(strcmp(out,"Short") == 0,"text: \"%s\"",out);
+  // A block held that changes: another message, not half of each
+  {
+    static char const *const Messages[2] = { "OLD PART ONE OLD PART TWO", "NEW PART ONE NEW PART TWO" };
+    uint8_t m[2][2][14];
+    for(int k=0; k < 2; k++)
+      for(int b=0; b < 2; b++){
+        memset(m[k][b],' ',14);
+        m[k][b][0] = (uint8_t)(0x30 | 1 << b);
+        memcpy(m[k][b] + 1,Messages[k] + 13 * b,b == 0 ? 13 : strlen(Messages[k]) - 13);
+      }
+    m17_text_reset(&text);
+    m17_text_add(&text,m[0][0]);
+    CHECK(m17_text_add(&text,m[0][1]),"the old message");
+    CHECK(!m17_text_add(&text,m[1][0]),"the new one's first block: not complete");
+    m17_text_get(&text,out);
+    CHECK(out[0] == '\0',"half a new message: \"%s\"",out);
+    CHECK(m17_text_add(&text,m[1][1]),"the new one's second block");
+    m17_text_get(&text,out);
+    CHECK(strcmp(out,Messages[1]) == 0,"text: \"%s\"",out);
+  }
 
   // GNSS: Mt Fuji's summit, 3776 m, 12.5 km/h bearing 270, radius 8 m, OpenRTX, handheld
   int32_t const lat = (int32_t)lround(35.36065 / 90.0 * 8388607.0), lon = (int32_t)lround(138.72750 / 180.0 * 8388607.0);

@@ -37,6 +37,7 @@ static long stream(long k,uint8_t const lsf[30],bool with_lsf,int first,int n,bo
 // The symbols through m17d's decode thread (decode_task(), on this one), in blocks of 20 ms as radiod
 // sends them; its log lines in 'log'
 static int64_t const T0 = 1450000000LL * BILLION; // sender time of the stream's first sample
+static long Block = 384; // samples a block
 static void decode(long nsym,char *log,size_t size){
   struct gen_mod_config const c = {
     .samprate = M17_RX_SAMPRATE, .deviation = M17_OUTER_DEVIATION, .carrier = 150, .start = 0.3, .tail = 2.0, .esn0_db = 20,
@@ -51,7 +52,6 @@ static void decode(long nsym,char *log,size_t size){
   pthread_mutex_init(&session.qmutex,NULL);
   pthread_cond_init(&session.qcond,NULL);
   struct block **tail = &session.queue;
-  long const Block = 384;
   for(long i=0; i < n; i += Block){
     int const count = (int)(n - i < Block ? n - i : Block);
     struct block *bp = calloc(1,sizeof *bp + (size_t)count * sizeof bp->samples[0]);
@@ -168,21 +168,42 @@ int main(void){
     EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=AB1CD voice can=6 end after 1.0 s, 0.8 s of voice");
     voice(0.76,"late");
   }
+  // Joined late at each LICH counter, the META text changing every superframe (block 0, block 1, ...):
+  // the LSF from the LICH as soon as six chunks of one superframe are held
+  for(int first=0; first < 6; first++){
+    static char const message[] = "Hello from N0CALL on M17";
+    uint8_t meta[2][14],lsf[2][30];
+    text_meta(meta[0],2,0,message);
+    text_meta(meta[1],2,1,message);
+    gen_lsf(lsf[0],"@ALL","N0CALL",0x0005,meta[0]);
+    gen_lsf(lsf[1],"@ALL","N0CALL",0x0005,meta[1]);
+    long const n = stream(0,lsf[0],false,60 + first,30,true,lsf,2);
+    decode(n,log,sizeof log);
+    if(first == 3)
+      printf("-- late, META changing, at counter %d\n%s",first,log);
+    // the LSF from the first superframe held whole; its text complete with the next one's
+    EXPECT("CALL_UPDATE",0,"CALL_UPDATE src=N0CALL dst=@ALL voice");
+    char l[512];
+    line(log,"CALL_END",0,l,sizeof l);
+    CHECK(strstr(l,"msg=\"Hello from N0CALL on M17\" end after") != NULL,"late at counter %d: \"%s\"",first,l);
+  }
   // GNSS in the LSF (45 S 78 W, fictional), then a move in the LICH; the same position again is no news
   {
-    uint8_t meta[3][14],lsf[3][30];
+    uint8_t meta[4][14],lsf[4][30];
     gnss_meta(meta[0],-45.0,-78.0,120.0);
     gnss_meta(meta[1],-45.0,-78.0,120.0);
     gnss_meta(meta[2],-45.00010,-78.0,121.0);
-    for(int i=0; i < 3; i++)
+    gnss_meta(meta[3],-45.00010,-78.0,221.0); // climbing, not moving
+    for(int i=0; i < 4; i++)
       gen_lsf(lsf[i],"@ALL","N0CALL",0x0005 | 1 << 5,meta[i]);
-    long const n = stream(0,lsf[0],true,0,18,true,lsf,3);
+    long const n = stream(0,lsf[0],true,0,24,true,lsf,4);
     decode(n,log,sizeof log);
     printf("-- GNSS\n%s",log);
     // (45 S is -4194303.5 units, sent as -4194304: -45.0000054 degrees)
     EXPECT("CALL_START",0,"CALL_START src=N0CALL dst=@ALL voice lat=-45.00001 lon=-78.00000 alt=120");
-    CHECK(count(log,"CALL_UPDATE") == 1,"GNSS: %d updates",count(log,"CALL_UPDATE"));
+    CHECK(count(log,"CALL_UPDATE") == 2,"GNSS: %d updates",count(log,"CALL_UPDATE"));
     EXPECT("CALL_UPDATE",0,"CALL_UPDATE src=N0CALL dst=@ALL voice lat=-45.00010 lon=-78.00000 alt=121");
+    EXPECT("CALL_UPDATE",1,"CALL_UPDATE src=N0CALL dst=@ALL voice lat=-45.00010 lon=-78.00000 alt=221");
   }
   // Extended callsigns (a repeater's: the originator, the reflector)
   {
@@ -309,6 +330,62 @@ int main(void){
           count(log,"CALL_"));
     EXPECT("PACKET",0,"PACKET src=N0CALL dst=AB1CD proto=SMS msg=\"Hello from N0CALL by M17 packet, three frames of it\" meta=\"Packet text\"");
     EXPECT("PACKET",1,"PACKET src=N0CALL dst=AB1CD failed (a frame lost, or its CRC) meta=\"Packet text\"");
+  }
+  // An end of stream bit in a frame read with many errors: not believed (the EoT ends the call)
+  {
+    uint8_t lsf[30];
+    gen_lsf(lsf,"@ALL","N0CALL",0x0005,NULL);
+    long k = 0;
+    gen_preamble(Symbols + k);
+    k += 192;
+    gen_lsf_frame(Symbols + k,lsf);
+    k += 192;
+    for(int f=0; f < 12; f++){
+      uint8_t payload[16];
+      for(int i=0; i < 16; i++)
+        payload[i] = (uint8_t)(f * 7 + i);
+      gen_stream_frame(Symbols + k,lsf,f % 6,(uint16_t)(f == 5 ? 0x8005 : f == 11 ? 0x800B : f),payload);
+      if(f == 5)
+        for(int i=56; i < 192; i += 7)
+          Symbols[k + i] = (int8_t)-Symbols[k + i]; // 20 bits wrong: corrected, but not believed
+      k += 192;
+    }
+    gen_eot(Symbols + k);
+    k += 192;
+    decode(k,log,sizeof log);
+    printf("-- end of stream bit with errors\n%s",log);
+    CHECK(count(log,"CALL_START") == 1 && count(log,"CALL_END") == 1,"EOS with errors: %d starts, %d ends",
+          count(log,"CALL_START"),count(log,"CALL_END"));
+    EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=@ALL voice end after 0.5 s, 0.5 s of voice");
+  }
+  // A packet's other frames and EoT lost, then another station's packet whose LSF failed: not the first's
+  {
+    static char const data1[] = "\x05" "Alpha's packet, two frames of it at the least";
+    static char const data2[] = "\x05" "Bravo's packet, in two frames";
+    uint8_t lsf1[30],lsf2[30];
+    gen_lsf(lsf1,"@ALL","N0CALL",0x0000,NULL);
+    gen_lsf(lsf2,"@ALL","AB1CD",0x0000,NULL);
+    gen_packet(Symbols,lsf1,(uint8_t const *)data1,(int)sizeof data1);
+    long k = 3 * 192; // preamble, LSF, the first frame
+    long const second = k;
+    k += gen_packet(Symbols + k,lsf2,(uint8_t const *)data2,(int)sizeof data2);
+    for(int i=8; i < 192; i++)
+      Symbols[second + 192 + i] = (int8_t)-Symbols[second + 192 + i]; // its LSF wrecked
+    decode(k,log,sizeof log);
+    printf("-- packet restarted\n%s",log);
+    EXPECT("PACKET",0,"PACKET src=N0CALL dst=@ALL incomplete (new packet)");
+    EXPECT("PACKET",1,"PACKET src=? dst=? proto=SMS msg=\"Bravo's packet, in two frames\"");
+  }
+  // A call without its end, then noise, all in one block: the lock's loss ends it, not the channel's close
+  {
+    uint8_t lsf[30];
+    gen_lsf(lsf,"@ALL","N0CALL",0x0005,NULL);
+    long const n = stream(0,lsf,true,0,12,false,NULL,0);
+    Block = 1 << 30;
+    decode(n,log,sizeof log);
+    Block = 384;
+    printf("-- one block\n%s",log);
+    EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=@ALL voice lost after 0.5 s, 0.5 s of voice");
   }
   p25_audio_close(Audio_group);
   printf("m17-calls: %d checks, %d failed\n",checks,failures);

@@ -24,7 +24,8 @@ static long Speech_samples;
 #if HAVE_CODEC2
 static struct CODEC2 *Full,*Half;
 #endif
-static bool Half_rate;
+static bool Have_type;          // the transmission's TYPE known (its LSF, or the LICH's)
+static struct m17_type Type;
 static uint8_t Lich_lsf[M17_LSF_BYTES];
 static int Lich_have;           // bit map of the chunks
 
@@ -43,6 +44,8 @@ static void on_lock(void *arg,bool locked){
   (void)arg;
   printf("-- %s\n",locked ? "locked" : "lost");
   Lich_have = 0;
+  if(!locked)
+    Have_type = false;
 }
 
 static void on_frame(void *arg,struct m17_received const *r){
@@ -55,7 +58,8 @@ static void on_frame(void *arg,struct m17_received const *r){
     printf(" crc %s errors %d\n",f->lsf_valid ? "ok" : "BAD",f->errors);
     print_lsf("LSF",f->lsf);
     if(f->lsf_valid){
-      Half_rate = m17_type_of(f->lsf).data == M17_DATA_VOICE_DATA;
+      Type = m17_type_of(f->lsf);
+      Have_type = true;
       Lich_have = 0;
     }
     break;
@@ -67,9 +71,11 @@ static void on_frame(void *arg,struct m17_received const *r){
       Lich_have |= 1 << f->lich.counter;
       if(Lich_have == 0x3F){
         Lich_have = 0;
-        if(m17_crc(Lich_lsf,M17_LSF_BYTES) == 0)
+        if(m17_crc(Lich_lsf,M17_LSF_BYTES) == 0){
           print_lsf("LICH",Lich_lsf);
-        else
+          Type = m17_type_of(Lich_lsf);
+          Have_type = true;
+        } else
           printf("         LICH: CRC BAD\n");
       }
     }
@@ -77,8 +83,11 @@ static void on_frame(void *arg,struct m17_received const *r){
       int16_t pcm[320];
       memset(pcm,0,sizeof pcm);
 #if HAVE_CODEC2
-      if(f->errors <= M17_MAX_STREAM_ERRORS){
-        if(Half_rate)
+      // As m17d plays it: voice, in the clear, not a signature; else silence
+      bool const voice = Have_type && (Type.data == M17_DATA_VOICE || Type.data == M17_DATA_VOICE_DATA)
+        && Type.encryption == M17_ENCRYPTION_NONE && !(Type.signed_stream && (f->fn & 0x7FFF) >= 0x7FFB);
+      if(voice && f->errors <= M17_MAX_STREAM_ERRORS){
+        if(Type.data == M17_DATA_VOICE_DATA)
           codec2_decode(Half,pcm,f->payload);
         else {
           codec2_decode(Full,pcm,f->payload);

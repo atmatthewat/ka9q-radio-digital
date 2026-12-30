@@ -100,7 +100,8 @@ struct m17_text {
   uint8_t have,need;            // bit maps
 };
 void m17_text_reset(struct m17_text *t);
-// One META field of text: true when it completes the message (or changes a complete one)
+// One META field of text: true when it completes the message (or changes a complete one). A block
+// already held that changes starts the message again
 bool m17_text_add(struct m17_text *t,uint8_t const meta[M17_META_BYTES]);
 // The message as it was sent (trailing blanks dropped), NUL terminated; "" until complete
 void m17_text_get(struct m17_text const *t,char out[M17_TEXT_MAX + 1]);

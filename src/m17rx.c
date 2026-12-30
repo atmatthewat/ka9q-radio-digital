@@ -152,6 +152,7 @@ static void on_lock(void *arg,bool locked){
     rx->afc_hold_start = m17_framer_samples(rx->framer);
   }
   update_afc_corner(rx);
+  update_lock_state(rx); // now, in order with the frames: a lock found and lost in one block is both
 }
 static void on_carrier(void *arg,float hz,float gain){
   struct m17_rx *rx = arg;

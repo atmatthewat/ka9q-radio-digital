@@ -324,8 +324,14 @@ bool m17_text_add(struct m17_text *t,uint8_t const meta[M17_META_BYTES]){
     t->need = need;
   }
   int const index = __builtin_ctz(block);
+  if((t->have & block) != 0 && memcmp(t->blocks[index],meta + 1,M17_TEXT_BLOCK) != 0){
+    // A block held, changed: another message, whose other blocks are still to come
+    uint8_t const n = t->need;
+    m17_text_reset(t);
+    t->need = n;
+  }
   bool const complete = (t->have & t->need) == t->need;
-  bool const changed = (t->have & block) == 0 || memcmp(t->blocks[index],meta + 1,M17_TEXT_BLOCK) != 0;
+  bool const changed = (t->have & block) == 0;
   memcpy(t->blocks[index],meta + 1,M17_TEXT_BLOCK);
   t->have |= block;
   return (t->have & t->need) == t->need && (!complete || changed);

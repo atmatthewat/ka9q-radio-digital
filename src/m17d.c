@@ -452,6 +452,16 @@ static int lsf_text(char *out,size_t size,bool have,uint8_t const lsf[M17_LSF_BY
     n += snprintf(out + n,size - (size_t)n," signed");
   return n;
 }
+// A position as logged
+static int position_text(char *out,size_t size,struct m17_gnss const *g){
+  char lat[24],lon[24];
+  int n = snprintf(out,size," lat=%s lon=%s",degrees(lat,sizeof lat,g->latitude),degrees(lon,sizeof lon,g->longitude));
+  if(n >= 0 && (size_t)n < size && g->altitude_valid)
+    n += snprintf(out + n,size - (size_t)n," alt=%.0f",g->altitude);
+  if(n >= 0 && (size_t)n < size && g->velocity_valid)
+    n += snprintf(out + n,size - (size_t)n," speed=%.1f bearing=%d",g->speed,g->bearing);
+  return n;
+}
 static void call_text(struct decoder const *dp,char *out,size_t size){
   int n = lsf_text(out,size,dp->have_lsf,dp->lsf);
   if(n >= 0 && (size_t)n < size && dp->origin[0] != '\0')
@@ -462,15 +472,8 @@ static void call_text(struct decoder const *dp,char *out,size_t size){
     n += snprintf(out + n,size - (size_t)n," signer=%s",dp->signer);
   if(n >= 0 && (size_t)n < size && dp->message[0] != '\0')
     n += snprintf(out + n,size - (size_t)n," msg=\"%s\"",dp->message);
-  if(n >= 0 && (size_t)n < size && dp->have_position){
-    char lat[24],lon[24];
-    n += snprintf(out + n,size - (size_t)n," lat=%s lon=%s",degrees(lat,sizeof lat,dp->gnss.latitude),
-                  degrees(lon,sizeof lon,dp->gnss.longitude));
-    if(n >= 0 && (size_t)n < size && dp->gnss.altitude_valid)
-      n += snprintf(out + n,size - (size_t)n," alt=%.0f",dp->gnss.altitude);
-    if(n >= 0 && (size_t)n < size && dp->gnss.velocity_valid)
-      snprintf(out + n,size - (size_t)n," speed=%.1f bearing=%d",dp->gnss.speed,dp->gnss.bearing);
-  }
+  if(n >= 0 && (size_t)n < size && dp->have_position)
+    position_text(out + n,size - (size_t)n,&dp->gnss);
 }
 static void set_description(struct decoder *dp){
   char d[64],src[M17_ADDRESS_TEXT];
@@ -536,9 +539,12 @@ static bool take_lsf(struct decoder *dp,uint8_t const lsf[M17_LSF_BYTES]){
     {
       struct m17_gnss g;
       if(m17_gnss_parse(&g,meta) && g.position_valid){
-        // Only a move the 5 decimals logged show is news, from the position last logged
-        if(!dp->have_position || lround(g.latitude * 1e5) != lround(dp->gnss.latitude * 1e5)
-           || lround(g.longitude * 1e5) != lround(dp->gnss.longitude * 1e5)){
+        // Only a change the log shows is news (a move of the 5 decimals logged, the altitude, the velocity)
+        char now[128],last[128];
+        position_text(now,sizeof now,&g);
+        if(dp->have_position)
+          position_text(last,sizeof last,&dp->gnss);
+        if(!dp->have_position || strcmp(now,last) != 0){
           dp->gnss = g;
           dp->have_position = true;
           changed = true;
@@ -615,6 +621,13 @@ static char const *protocol_name(long p){
   return p >= 0 && p < (long)(sizeof Names / sizeof Names[0]) ? Names[p] : NULL;
 }
 static void packet_frame(struct decoder *dp,struct m17_received const *r,int64_t when){
+  uint8_t const meta = r->frame.packet[M17_PACKET_CHUNK];
+  if(dp->in_packet && (meta & 0x80) == 0 && ((meta >> 2) & 0x1F) == 0
+     && (dp->packet.length > 0 || dp->packet_failed)){
+    // A first frame in a packet: another packet, perhaps another station's, whose LSF failed. The
+    // last one's LSF is not this one's
+    end_packet(dp,"new packet");
+  }
   if(!dp->in_packet)
     start_packet(dp,when,NULL);
   if(dp->packet_failed)
@@ -661,7 +674,6 @@ static void on_lock(void *arg,bool locked){
   struct decoder * const dp = arg;
   if(Verbose > 1)
     decoder_event(dp,dp->block_time,"frame sync %s",locked ? "acquired" : "lost");
-  // (told after the block: the first frames of a lock may have been delivered already)
   if(!locked){
     dp->lich_have = 0;
     end_call(dp,"lost");
@@ -669,7 +681,10 @@ static void on_lock(void *arg,bool locked){
   }
 }
 
-// A stream frame's LICH: when it completes an LSF whose CRC passes, that LSF into the call
+// A stream frame's LICH: when it completes an LSF whose CRC passes, that LSF into the call. Each chunk
+// replaces the last one of its counter, and the six are checked at every chunk: joined in the middle
+// of a superframe whose META differs from the next one's, the six held are of two LSFs and fail,
+// until the next superframe's last chunk makes them one
 static void lich_chunk(struct decoder *dp,struct m17_frame const *f,double rx_time,int64_t when){
   if(!f->lich.valid || f->lich.corrected > M17_MAX_LICH_CORRECTED)
     return;
@@ -677,7 +692,6 @@ static void lich_chunk(struct decoder *dp,struct m17_frame const *f,double rx_ti
   dp->lich_have |= 1 << f->lich.counter;
   if(dp->lich_have != (1 << M17_LICH_CHUNKS) - 1)
     return;
-  dp->lich_have = 0;
   if(m17_crc(dp->lich,M17_LSF_BYTES) != 0 || !m17_type_of(dp->lich).stream)
     return;
   if(dp->have_lsf && !same_parties(dp->lsf,dp->lich)){
@@ -742,10 +756,11 @@ static void on_frame(void *arg,struct m17_received const *r){
     start_call(dp,when,r->time);
     call_event(dp,r->time,"CALL_START");
   }
-  dp->call_last_rx = r->time;
   lich_chunk(dp,f,r->time,when); // (may end the call and start another: this frame is the new one's)
+  dp->call_last_rx = r->time;
 
-  if(f->errors <= M17_MAX_STREAM_ERRORS / 4){
+  bool const clean = f->errors <= M17_MAX_STREAM_ERRORS / 4;
+  if(clean){
     dp->last_fn = number;
     dp->have_fn = true;
   }
@@ -766,7 +781,8 @@ static void on_frame(void *arg,struct m17_received const *r){
     if(!erased)
       dp->voice_frames++;
   }
-  if(f->fn & 0x8000)
+  // The end of stream bit, believed as the number is: else the EoT or the lock's loss ends the call
+  if(clean && (f->fn & 0x8000))
     end_call(dp,"end");
 }
 

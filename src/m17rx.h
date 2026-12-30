@@ -38,7 +38,8 @@ struct m17_rx_status {
   struct m17_framer_counters framer;
 };
 
-// Frame sync acquired (true) or lost (false), after the block in which it changed
+// Frame sync acquired (true) or lost (false), as it changes: in order with the frames, before a lock's
+// first frame and after its last
 typedef void (*m17_rx_lock_handler)(void *arg,bool locked);
 // Each frame as the framer read it, as it is read
 typedef void (*m17_rx_frame_handler)(void *arg,struct m17_received const *r);
