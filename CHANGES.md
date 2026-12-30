@@ -19,6 +19,8 @@ version 1.0 these may change from one version to the next.
 - `vocoder.h` has a third codec, **VOCODER_AMBE**: D-STAR's AMBE, 48 information bits a frame, which the
   mbelib back end decodes. A back end of your own that lacks it says so as for any codec it lacks: NULL from
   `vocoder_name()` and `vocoder_create()`. Nothing else in the seam changes.
+- `p25audio.h` has `p25_audio_create_pcm()`: a speech stream fed by `p25_audio_pcm()` alone, for a mode with a
+  vocoder of its own, whether or not the build has P25's.
 - *dmrd* no longer misses a repeater's short transmissions after another carrier has been heard on the frequency
   some hundreds of Hz away.
 - *dmrd* no longer counts silence (samples of zero) as voice, or keeps a transmission open on it.

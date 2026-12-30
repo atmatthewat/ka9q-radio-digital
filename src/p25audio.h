@@ -134,6 +134,9 @@ struct p25_audio;
 // (those no p25_audio_set_stream() names): it gets that one unless another p25_audio has it,
 // else the first above it that is free, and keeps it until destroyed
 struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc);
+// A speech stream for another mode's own vocoder (M17's Codec 2), whether or not this build has P25's:
+// fed by p25_audio_pcm() alone. NULL without a group
+struct p25_audio *p25_audio_create_pcm(struct p25_audio_group *pcm,uint32_t ssrc);
 void p25_audio_destroy(struct p25_audio *a); // ends a transmission in progress
 uint32_t p25_audio_ssrc(struct p25_audio const *a); // the number it got
 // Times ('when') are the IQ sender's clock, ns since the GPS epoch (0: not known, use our own clock).

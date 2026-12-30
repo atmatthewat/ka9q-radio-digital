@@ -606,15 +606,14 @@ static bool ssrc_owned(uint32_t ssrc,struct p25_audio const *a){
   return false;
 }
 
-struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc){
-  if(pcm != NULL && p25_vocoder_name(P25_CODEC_IMBE) == NULL)
-    pcm = NULL; // built without a vocoder
+// 'vocoders': P25's, for the speech stream
+static struct p25_audio *create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc,bool vocoders){
   if(pcm == NULL && frames == NULL)
     return NULL;
   struct p25_audio *a = calloc(1,sizeof *a);
   if(a == NULL)
     return NULL;
-  if(pcm != NULL){
+  if(pcm != NULL && vocoders){
     a->vocoder[P25_CODEC_IMBE] = p25_vocoder_create(P25_CODEC_IMBE);
     a->vocoder[P25_CODEC_AMBE2] = p25_vocoder_create(P25_CODEC_AMBE2);
     if(a->vocoder[P25_CODEC_IMBE] == NULL || a->vocoder[P25_CODEC_AMBE2] == NULL){
@@ -638,6 +637,14 @@ struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_
   a->p2_k2 = 2;
   a->cycle = INT64_MIN;
   return a;
+}
+struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc){
+  if(pcm != NULL && p25_vocoder_name(P25_CODEC_IMBE) == NULL)
+    pcm = NULL; // built without a vocoder
+  return create(pcm,frames,ssrc,true);
+}
+struct p25_audio *p25_audio_create_pcm(struct p25_audio_group *pcm,uint32_t ssrc){
+  return create(pcm,NULL,ssrc,false);
 }
 
 static void end_transmission(struct p25_audio *a);
