@@ -40,7 +40,9 @@
 // that tunes in during a stream so locks on its second stream frame: 80 ms.
 //   In frame: a flywheel. Where the next frame is due, a burst of the kind of frame the transmission
 // carries (the LSF's TYPE says stream or packet) at M17_TRACKING_SYNC_THRESHOLD makes it one; else the
-// LSF's or the EoT's burst, the better, if either is there; else it is taken as the transmission's kind.
+// LSF's, the EoT's or the other kind's (packet in a stream, stream in a packet transmission) burst,
+// the best, if one is there, the other kind's only with its own check too; else it is taken as the
+// transmission's kind.
 // (BERT's burst is the stream's with two symbols changed, and noise can make a stream burst look more
 // like it: it is not looked for.) A frame is good if two of three
 // things are so: its burst was found, its own check passes (an LSF's CRC, a LICH, a packet frame's
@@ -480,12 +482,14 @@ static bool is_eot(float const symbols[M17_FRAME_SYMBOLS]){
 // The flywheel's next frame is in
 static void next_frame(struct m17_framer *fr){
   // What it is: the transmission's own kind where its burst is there, else the best of the others that
-  // may come in it (an LSF, the EoT; BERT never does, and its burst is two symbols from the stream's)
+  // may come in it (an LSF, the EoT; BERT never does, and its burst is two symbols from the stream's),
+  // or the other kind of transmission after one whose end and the next one's LSF were missed
   enum m17_kind kind = fr->mode;
+  enum m17_kind const other = fr->mode == M17_KIND_STREAM ? M17_KIND_PACKET : M17_KIND_STREAM;
   double sync_start = fr->start;
   struct sync_fit best = refine_sync(fr,&sync_start,1.0,fr->mode);
   if(best.quality < M17_TRACKING_SYNC_THRESHOLD){
-    static enum m17_kind const Others[] = { M17_KIND_LSF, M17_KIND_EOT };
+    enum m17_kind const Others[] = { M17_KIND_LSF, M17_KIND_EOT, other };
     for(size_t k=0; k < sizeof Others / sizeof Others[0]; k++){
       sync_start = fr->start;
       struct sync_fit const fit = refine_sync(fr,&sync_start,1.0,Others[k]);
@@ -522,7 +526,9 @@ static void next_frame(struct m17_framer *fr){
   }
   // Two of the three: the burst, the frame's own check, its symbols on their levels (a preamble after a
   // missed EoT is on its levels, and nothing else)
-  bool const good = kind != M17_KIND_EOT && (int)r->sync_found + (int)checked(&r->frame) + (int)on_levels >= 2;
+  // The other kind of transmission takes its burst and its check both
+  bool const good = kind != M17_KIND_EOT && (kind == other ? r->sync_found && checked(&r->frame)
+                                             : (int)r->sync_found + (int)checked(&r->frame) + (int)on_levels >= 2);
   if(good){
     fr->bad = 0;
     fr->ncandidates = 0;

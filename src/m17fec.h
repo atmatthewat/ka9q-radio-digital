@@ -58,6 +58,16 @@ struct m17_lich {
   bool valid;                    // every word decoded (none with four errors) and the counter 0-5
 };
 void m17_decode_lich(struct m17_lich *lich,float const soft[M17_PAYLOAD_BITS]);
+// The LSF put together from the LICH. Each chunk replaces the last one of its counter, and the six are
+// checked at every chunk: joined in the middle of a superframe whose META differs from the next one's,
+// the six held are of two LSFs and fail, until the next superframe's last chunk makes them one
+struct m17_lich_lsf {
+  uint8_t lsf[M17_LSF_BYTES];
+  uint8_t have;                 // a bit map of the counters held
+};
+void m17_lich_reset(struct m17_lich_lsf *a);
+// A valid LICH's chunk in: true when the six held make an LSF whose CRC passes (in a->lsf)
+bool m17_lich_add(struct m17_lich_lsf *a,struct m17_lich const *lich);
 // A stream frame's frame number and payload, from the soft bits after the LICH. *errors as above
 void m17_decode_stream(uint8_t out[M17_STREAM_BYTES],float const soft[M17_PAYLOAD_BITS],int *errors);
 // A packet frame: 25 bytes of the packet and the metadata byte (end of frame, bit 7; counter, bits 6-2).

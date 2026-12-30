@@ -308,6 +308,20 @@ enum m17_meta_type m17_meta_type(struct m17_type t){
   return t.encryption == M17_ENCRYPTION_NONE ? (enum m17_meta_type)(t.subtype & 3) : M17_META_RESERVED;
 }
 
+void m17_lich_reset(struct m17_lich_lsf *a){
+  assert(a != NULL);
+  memset(a,0,sizeof *a);
+}
+
+bool m17_lich_add(struct m17_lich_lsf *a,struct m17_lich const *lich){
+  assert(a != NULL && lich != NULL);
+  if(!lich->valid || lich->counter < 0 || lich->counter >= M17_LICH_CHUNKS)
+    return false;
+  memcpy(a->lsf + M17_LICH_CHUNK * lich->counter,lich->chunk,M17_LICH_CHUNK);
+  a->have |= (uint8_t)(1 << lich->counter);
+  return a->have == (1 << M17_LICH_CHUNKS) - 1 && m17_crc(a->lsf,M17_LSF_BYTES) == 0;
+}
+
 void m17_text_reset(struct m17_text *t){
   memset(t,0,sizeof *t);
 }

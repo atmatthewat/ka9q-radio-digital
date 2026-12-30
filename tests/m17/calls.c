@@ -373,8 +373,61 @@ int main(void){
       Symbols[second + 192 + i] = (int8_t)-Symbols[second + 192 + i]; // its LSF wrecked
     decode(k,log,sizeof log);
     printf("-- packet restarted\n%s",log);
-    EXPECT("PACKET",0,"PACKET src=N0CALL dst=@ALL incomplete (new packet)");
+    EXPECT("PACKET",0,"PACKET src=N0CALL dst=@ALL incomplete (new LSF)"); // (its LSF failed, but is one)
     EXPECT("PACKET",1,"PACKET src=? dst=? proto=SMS msg=\"Bravo's packet, in two frames\"");
+  }
+  // A voice call without its end, then another station's data stream whose LSF failed: not played as
+  // the first's voice; the second known from its LICH
+  {
+    uint8_t lsf1[30],lsf2[30];
+    gen_lsf(lsf1,"@ALL","N0CALL",0x0005,NULL);
+    gen_lsf(lsf2,"@ALL","AB1CD",0x0003,NULL);
+    long k = stream(0,lsf1,true,0,12,false,NULL,0);
+    long const second = k;
+    k = stream(k,lsf2,true,0,18,true,NULL,0);
+    for(int i=8; i < 192; i++)
+      Symbols[second + 192 + i] = (int8_t)-Symbols[second + 192 + i]; // its LSF wrecked
+    decode(k,log,sizeof log);
+    printf("-- voice, then data whose LSF failed\n%s",log);
+    EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=@ALL voice new LSF after 0.5 s, 0.5 s of voice");
+    EXPECT("CALL_START",1,"CALL_START src=? dst=?");
+    EXPECT("CALL_UPDATE",0,"CALL_UPDATE src=AB1CD dst=@ALL data");
+    voice(0.48,"voice, then data");
+  }
+  // A packet's LSF alone (its frames and EoT lost), then another station's packet whose LSF failed, of
+  // one frame and of two: not the first's
+  for(int two=0; two < 2; two++){
+    static char const *const Data2[2] = { "\x05" "Hi", "\x05" "Bravo's packet, in two frames" };
+    uint8_t lsf1[30],lsf2[30];
+    gen_lsf(lsf1,"@ALL","N0CALL",0x0000,NULL);
+    gen_lsf(lsf2,"@ALL","AB1CD",0x0000,NULL);
+    gen_packet(Symbols,lsf1,(uint8_t const *)"\x05" "Alpha",7);
+    long k = 2 * 192; // preamble, LSF
+    long const second = k;
+    k += gen_packet(Symbols + k,lsf2,(uint8_t const *)Data2[two],(int)strlen(Data2[two]) + 1);
+    for(int i=8; i < 192; i++)
+      Symbols[second + 192 + i] = (int8_t)-Symbols[second + 192 + i];
+    decode(k,log,sizeof log);
+    printf("-- a packet's LSF alone, then another's (%d frames)\n%s",two + 1,log);
+    EXPECT("PACKET",0,"PACKET src=N0CALL dst=@ALL incomplete (new LSF)");
+    char want[128];
+    snprintf(want,sizeof want,"PACKET src=? dst=? proto=SMS msg=\"%s\"",Data2[two] + 1);
+    EXPECT("PACKET",1,want);
+  }
+  // A voice call without its end, then a packet of one frame whose LSF failed: the framer takes it
+  {
+    uint8_t lsf1[30],lsf2[30];
+    gen_lsf(lsf1,"@ALL","N0CALL",0x0005,NULL);
+    gen_lsf(lsf2,"@ALL","AB1CD",0x0000,NULL);
+    long k = stream(0,lsf1,true,0,12,false,NULL,0);
+    long const second = k;
+    k += gen_packet(Symbols + k,lsf2,(uint8_t const *)"\x05" "Hi",4);
+    for(int i=8; i < 192; i++)
+      Symbols[second + 192 + i] = (int8_t)-Symbols[second + 192 + i];
+    decode(k,log,sizeof log);
+    printf("-- voice, then a packet whose LSF failed\n%s",log);
+    EXPECT("CALL_END",0,"CALL_END src=N0CALL dst=@ALL voice new LSF after 0.5 s, 0.5 s of voice");
+    EXPECT("PACKET",0,"PACKET src=? dst=? proto=SMS msg=\"Hi\"");
   }
   // A call without its end, then noise, all in one block: the lock's loss ends it, not the channel's close
   {

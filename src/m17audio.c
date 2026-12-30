@@ -142,6 +142,27 @@ static void play(struct m17_audio *a,uint8_t const *payload,bool half_rate,int64
   p25_audio_pcm(a->out,pcm,Frame_samples,when);
 }
 
+// Codec 2's decoders keep the speech's history from frame to frame: a transmission starts with new ones,
+// none of the last one's in it. (Kept if new ones cannot be had)
+static void fresh_decoders(struct m17_audio *a){
+#if HAVE_CODEC2
+  struct CODEC2 * const full = codec2_create(CODEC2_MODE_3200), * const half = codec2_create(CODEC2_MODE_1600);
+  if(full == NULL || half == NULL){
+    if(full != NULL)
+      codec2_destroy(full);
+    if(half != NULL)
+      codec2_destroy(half);
+    return;
+  }
+  codec2_destroy(a->full);
+  codec2_destroy(a->half);
+  a->full = full;
+  a->half = half;
+#else
+  (void)a;
+#endif
+}
+
 void m17_audio_frame(struct m17_audio *a,uint8_t const payload[M17_PAYLOAD_BYTES],bool half_rate,bool erased,int64_t when){
   if(a == NULL || payload == NULL)
     return;
@@ -164,6 +185,7 @@ void m17_audio_frame(struct m17_audio *a,uint8_t const payload[M17_PAYLOAD_BYTES
     a->active = true;
     a->have_last = false;
     a->stats.spurts++;
+    fresh_decoders(a);
   }
   if(erased){
     play(a,NULL,half_rate,when);

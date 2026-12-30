@@ -26,8 +26,8 @@ static struct CODEC2 *Full,*Half;
 #endif
 static bool Have_type;          // the transmission's TYPE known (its LSF, or the LICH's)
 static struct m17_type Type;
-static uint8_t Lich_lsf[M17_LSF_BYTES];
-static int Lich_have;           // bit map of the chunks
+static struct m17_lich_lsf Lich; // the LSF from the LICH, as m17d puts it together
+static uint8_t Lich_shown[M17_LSF_BYTES]; // the last one printed
 
 static void print_lsf(char const *what,uint8_t const lsf[M17_LSF_BYTES]){
   char dst[M17_ADDRESS_TEXT],src[M17_ADDRESS_TEXT];
@@ -43,7 +43,7 @@ static void print_lsf(char const *what,uint8_t const lsf[M17_LSF_BYTES]){
 static void on_lock(void *arg,bool locked){
   (void)arg;
   printf("-- %s\n",locked ? "locked" : "lost");
-  Lich_have = 0;
+  m17_lich_reset(&Lich);
   if(!locked)
     Have_type = false;
 }
@@ -57,27 +57,21 @@ static void on_frame(void *arg,struct m17_received const *r){
   case M17_KIND_LSF:
     printf(" crc %s errors %d\n",f->lsf_valid ? "ok" : "BAD",f->errors);
     print_lsf("LSF",f->lsf);
-    if(f->lsf_valid){
+    m17_lich_reset(&Lich);
+    // A failed LSF is another transmission, of a type unknown until the LICH says (as m17d takes it)
+    Have_type = f->lsf_valid;
+    if(f->lsf_valid)
       Type = m17_type_of(f->lsf);
-      Have_type = true;
-      Lich_have = 0;
-    }
     break;
   case M17_KIND_STREAM:
     printf(" fn %04x errors %d lich %d%s (%d corrected)\n",f->fn,f->errors,f->lich.counter,f->lich.valid ? "" : " BAD",
            f->lich.corrected);
-    if(f->lich.valid){
-      memcpy(Lich_lsf + M17_LICH_CHUNK * f->lich.counter,f->lich.chunk,M17_LICH_CHUNK);
-      Lich_have |= 1 << f->lich.counter;
-      if(Lich_have == 0x3F){
-        Lich_have = 0;
-        if(m17_crc(Lich_lsf,M17_LSF_BYTES) == 0){
-          print_lsf("LICH",Lich_lsf);
-          Type = m17_type_of(Lich_lsf);
-          Have_type = true;
-        } else
-          printf("         LICH: CRC BAD\n");
-      }
+    if(f->lich.corrected <= M17_MAX_LICH_CORRECTED && m17_lich_add(&Lich,&f->lich)){
+      if(!Have_type || memcmp(Lich.lsf,Lich_shown,M17_LSF_BYTES) != 0)
+        print_lsf("LICH",Lich.lsf); // (each one once: six chunks of one LSF pass at every chunk)
+      memcpy(Lich_shown,Lich.lsf,M17_LSF_BYTES);
+      Type = m17_type_of(Lich.lsf);
+      Have_type = true;
     }
     if(Speech != NULL){
       int16_t pcm[320];

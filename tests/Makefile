@@ -57,8 +57,9 @@ DSTAR_TESTS := fec rx calls gps
 $(BIN)/dstar-%: override CPPFLAGS += -DAMBE_EXPECTED=$(if $(filter mbelib %vocoder_pattern.c,$(VOCODER)),1,0)
 
 # m17/: the channel coding and link setup data, the receiver on signals from a generator written apart
-# from the decoder (m17gen.c), and m17d's calls. m17-framedump (not run here) reads a recording
-M17_TESTS := fec rx calls
+# from the decoder (m17gen.c), m17d's calls, and its speech decoded afresh for each transmission.
+# m17-framedump (not run here) reads a recording
+M17_TESTS := fec rx calls audio
 
 TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) $(addprefix ysf-,$(YSF_TESTS)) \
 	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS)) $(addprefix dstar-,$(DSTAR_TESTS)) \

@@ -100,8 +100,7 @@ struct decoder {
   uint32_t next_timestamp;   // RTP timestamp the next block should have
 
   // The LSF as the stream frames' LICH carry it: chunks so far (a bit map)
-  uint8_t lich[M17_LSF_BYTES];
-  int lich_have;
+  struct m17_lich_lsf lich;      // the LSF from the LICH
 
   // The call in progress
   bool in_call;
@@ -509,7 +508,7 @@ static void start_call(struct decoder *dp,int64_t when,double rx_time){
   dp->call_start_rx = dp->call_last_rx = rx_time;
   dp->voice_frames = 0;
   dp->have_fn = false;
-  dp->lich_have = 0;
+  m17_lich_reset(&dp->lich);
   m17_text_reset(&dp->text);
   dp->message[0] = dp->origin[0] = dp->reflector[0] = dp->signer[0] = '\0';
   dp->have_position = false;
@@ -675,35 +674,30 @@ static void on_lock(void *arg,bool locked){
   if(Verbose > 1)
     decoder_event(dp,dp->block_time,"frame sync %s",locked ? "acquired" : "lost");
   if(!locked){
-    dp->lich_have = 0;
+    m17_lich_reset(&dp->lich);
     end_call(dp,"lost");
     end_packet(dp,"lost");
   }
 }
 
-// A stream frame's LICH: when it completes an LSF whose CRC passes, that LSF into the call. Each chunk
-// replaces the last one of its counter, and the six are checked at every chunk: joined in the middle
-// of a superframe whose META differs from the next one's, the six held are of two LSFs and fail,
-// until the next superframe's last chunk makes them one
+// A stream frame's LICH: when it completes an LSF whose CRC passes (m17_lich_add()), that LSF into the
+// call
 static void lich_chunk(struct decoder *dp,struct m17_frame const *f,double rx_time,int64_t when){
-  if(!f->lich.valid || f->lich.corrected > M17_MAX_LICH_CORRECTED)
+  if(f->lich.corrected > M17_MAX_LICH_CORRECTED || !m17_lich_add(&dp->lich,&f->lich)
+     || !m17_type_of(dp->lich.lsf).stream)
     return;
-  memcpy(dp->lich + M17_LICH_CHUNK * f->lich.counter,f->lich.chunk,M17_LICH_CHUNK);
-  dp->lich_have |= 1 << f->lich.counter;
-  if(dp->lich_have != (1 << M17_LICH_CHUNKS) - 1)
-    return;
-  if(m17_crc(dp->lich,M17_LSF_BYTES) != 0 || !m17_type_of(dp->lich).stream)
-    return;
-  if(dp->have_lsf && !same_parties(dp->lsf,dp->lich)){
+  if(dp->have_lsf && !same_parties(dp->lsf,dp->lich.lsf)){
     // Another transmission: its LSF and the last call's end were missed
+    uint8_t lsf[M17_LSF_BYTES];
+    memcpy(lsf,dp->lich.lsf,sizeof lsf); // (start_call() starts the LICH afresh)
     end_call(dp,"new source");
     start_call(dp,when,rx_time);
-    take_lsf(dp,dp->lich);
+    take_lsf(dp,lsf);
     call_event(dp,rx_time,"CALL_START");
     return;
   }
   bool const first = !dp->have_lsf;
-  if(take_lsf(dp,dp->lich) || first)
+  if(take_lsf(dp,dp->lich.lsf) || first)
     call_event(dp,rx_time,"CALL_UPDATE");
 }
 
@@ -714,10 +708,16 @@ static void on_frame(void *arg,struct m17_received const *r){
   int64_t const when = signal_time(dp,r->time);
   switch(f->kind){
   case M17_KIND_LSF:
-    if(!f->lsf_valid)
-      return; // (the LICH has it again)
+    if(!f->lsf_valid){
+      // Another transmission, whose LSF failed: the last one's call or packet ends here, and what
+      // follows is nobody's until the LICH says (a stream: no voice till then) or for good (a packet)
+      m17_lich_reset(&dp->lich);
+      end_call(dp,"new LSF");
+      end_packet(dp,"new LSF");
+      return;
+    }
     dp->lsfs++;
-    dp->lich_have = 0;
+    m17_lich_reset(&dp->lich);
     end_call(dp,"new LSF"); // a transmission without its end
     end_packet(dp,"new LSF");
     if(!m17_type_of(f->lsf).stream){
