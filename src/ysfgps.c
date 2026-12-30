@@ -22,13 +22,14 @@
 // sent under 10). Speed, course and octet 17 are not decoded.
 //
 // A Yaesu FTX-1 (firmware of December 2026) sends the longitude otherwise: the +100 flag always,
-// the degrees as d - 100 + 28 in 8 bits (55 as 0xef, 99 as 0x1b), and the minutes as m + 28 even
-// under 10. Its degrees are taken back as (byte - 28 + 100) modulo 256, and its minutes as they
-// are, only when the flag is set, the degree byte is one the spec never sends (0-27 or 184-255),
-// and octets 1 and 2 are 22 62 (as both radios' positions are), so a position sent as the spec
-// says is read as it always was. Seen only for longitudes
-// east and under 100 degrees: 44 12.34 S 55 06.78 E came as T4Q2S3 ef 22 68 (12.33 and 06.76: the
-// radio keeps whole seconds). Mic-E's position ambiguity (digits
+// the degrees as d - 100 + 28 in 8 bits (5 as 0xbd, 55 as 0xef, 99 as 0x1b, 100 as 0x1c, 179 as
+// 0x6b), and the minutes as m + 28 even under 10. When the flag is set and octets 1 and 2 are 22 62
+// (as both radios' positions are), its degrees are taken back as (byte - 28 + 100) modulo 256 and
+// its minutes as they are, if they are a longitude (0-179 degrees, 0-59 minutes); otherwise the
+// spec's rules. Where both read the octets (degrees 110-179, minutes 10-59) they read the same, so
+// a position sent as the spec says is read as it always was. Seen at 5 W, 55 E and W, 99, 100, 109,
+// 110 and 179 E, minutes 05 (44 12.34 S 55 06.78 E came as T4Q2S3 ef 22 68: 12.33 and 06.76, and
+// 05.00 sometimes as 04.98; the radio keeps whole seconds). Mic-E's position ambiguity (digits
 // 'L', 'Z' and 'K') is not accepted: a radio's own fix has none.
 //
 // The message ends with 03 and the 8-bit sum of every octet up to it, which must match: the halves
@@ -39,7 +40,7 @@
 // (what follows is checked as Mic-E and by the sum), only for the FTX-1's form below.
 //
 // Written from the APRS spec and checked against a DM32UV set to 45.00 S 78.00 W and an FTX-1 set to
-// 44.00 S 55.00 E and 44 12.34 S 55 06.78 E (tests/ysf/fec.c).
+// 44.00 S 55.00 E, 44 12.34 S 55 06.78 E and the longitudes above (tests/ysf/fec.c).
 // (MMDVM's YSFGateway, by Jonathan Naylor G4KLX, also reads positions from these frames, for APRS.)
 #include <stdbool.h>
 #include <stdint.h>
@@ -96,11 +97,11 @@ bool ysf_dn_position(struct ysf_position *p,uint8_t const in[YSF_GPS_OCTETS]){
   int const lon_hun = info[2] - 28;
   if(lon_hun < 0 || lon_hun > 99)
     return false;
-  if(flag[4] && (info[0] < 28 || info[0] >= 184) && in[1] == 0x22 && in[2] == 0x62){
-    // The FTX-1's: degrees 0 to 99, minutes as they are
-    lon_deg = (info[0] - 28 + 100) & 0xff;
-    if(lon_min < 0 || lon_min > 59)
-      return false;
+  // The FTX-1's form, if it is one: where it and the spec's both read the octets (degrees 110 to
+  // 179, minutes 10 to 59) they read the same
+  int const ftx_deg = (info[0] - 28 + 100) & 0xff;
+  if(flag[4] && in[1] == 0x22 && in[2] == 0x62 && ftx_deg <= 179 && lon_min >= 0 && lon_min <= 59){
+    lon_deg = ftx_deg;
   } else {
     if(lon_deg < 10 || lon_deg > 99 || lon_min < 10 || lon_min > 69)
       return false;

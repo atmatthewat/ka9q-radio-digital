@@ -57,8 +57,8 @@ static void resum(uint8_t in[YSF_GPS_OCTETS]){
 
 // A position as a DM32UV sends it in frames 6 and 7, encoded as APRS Protocol Reference 1.0.1,
 // chapter 10, has it (latitude digits '0'-'9' or 'P'-'Y'; longitude degrees, minutes and hundredths
-// plus 28, degrees 0-9 sent as 90-99 and 100-179 as 0-79, both with the +100 flag; minutes 0-9 as
-// 60-69). Speed and course 0
+// plus 28, degrees 0-9 sent as 90-99, 100-109 as 80-89 and 110-179 as 10-79, all with the +100 flag;
+// minutes 0-9 as 60-69). Speed and course 0
 static void mic_e(uint8_t out[YSF_GPS_OCTETS],int lat_deg,int lat_min,int lat_hun,bool north,int lon_deg,int lon_min,
                   int lon_hun,bool west){
   static uint8_t const head[5] = { 0x00, 0x22, 0x62, 0x5f, 0x2b };
@@ -318,6 +318,45 @@ int main(void){
         CHECK(ok && fabs(p.longitude - (deg + (deg % 60) / 60.0)) < 1e-9,"FTX-1 longitude %d: %s %.6f",deg,
               ok ? "" : "none",p.longitude);
       }
+      // Its degrees 100 to 179 (bytes 28-107): 100 and 109 the spec never sends so; minutes under 10
+      for(int deg=100; deg < 180; deg++){
+        memcpy(in,ftx1[0],YSF_GPS_OCTETS);
+        in[11] = (uint8_t)(deg - 100 + 28);
+        in[12] = (uint8_t)(deg % 60 + 28);
+        resum(in);
+        bool const ok = ysf_dn_position(&p,in);
+        CHECK(ok && fabs(p.longitude - (deg + (deg % 60) / 60.0)) < 1e-9,"FTX-1 longitude %d: %s %.6f",deg,
+              ok ? "" : "none",p.longitude);
+      }
+      // As the FTX-1 sent them, set to 44.00 S and 099 05.00 E, 100, 109, 110 and 179 E, 55 05.00 W
+      // (as 55 04.98: so too 179), and 44.00 N 5 05.00 W
+      static struct { uint8_t in[YSF_GPS_OCTETS]; double lat,lon; } const sent[] = {
+        { { 0x01, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+            0x30, 0x1b, 0x21, 0x1c, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0xc5 }, -44, 99 + 5 / 60.0 },
+        { { 0x02, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+            0x30, 0x1c, 0x21, 0x1c, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0xc7 }, -44, 100 + 5 / 60.0 },
+        { { 0x03, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+            0x30, 0x25, 0x21, 0x1c, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0xd1 }, -44, 109 + 5 / 60.0 },
+        { { 0x04, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+            0x30, 0x26, 0x21, 0x1c, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0xd3 }, -44, 110 + 5 / 60.0 },
+        { { 0x05, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+            0x30, 0x6b, 0x20, 0x7e, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0x7a }, -44, 179 + 4.98 / 60 },
+        { { 0x06, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x30, 0x50,
+            0x50, 0xef, 0x20, 0x7e, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0x1f }, -44, -(55 + 4.98 / 60) },
+        { { 0x07, 0x22, 0x62, 0x5f, 0x36, 0x54, 0x34, 0x50, 0x50, 0x50,
+            0x50, 0xbd, 0x21, 0x1c, 0x6c, 0x20, 0x1c, 0x20, 0x03, 0xad }, 44, -(5 + 5 / 60.0) },
+      };
+      for(size_t i=0; i < sizeof sent / sizeof sent[0]; i++)
+        CHECK(ysf_dn_position(&p,sent[i].in) && fabs(p.latitude - sent[i].lat) < 1e-9 && fabs(p.longitude - sent[i].lon) < 1e-9,
+              "FTX-1 position %zu: %.5f %.5f",i + 1,p.latitude,p.longitude);
+      // The spec's form, in a 22 62 message, every degree and minute: as always
+      for(int deg=0; deg < 180; deg++)
+        for(int min=0; min < 60; min++){
+          mic_e(in,45,0,0,true,deg,min,0,deg % 2);
+          bool const ok = ysf_dn_position(&p,in);
+          double const want = (deg + min / 60.0) * (deg % 2 ? -1 : 1);
+          CHECK(ok && fabs(p.longitude - want) < 1e-9,"spec longitude %d %d: %s %.6f",deg,min,ok ? "" : "none",p.longitude);
+        }
       // Not without the +100 flag, not a byte between the two forms, not minutes 60 in its form
       memcpy(in,ftx1[0],YSF_GPS_OCTETS);
       in[9] = '0';
