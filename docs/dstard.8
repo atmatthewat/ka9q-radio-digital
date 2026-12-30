@@ -1,0 +1,114 @@
+.\" Manual page for dstard (ka9q-radio-digital); the full description is docs/dstard.md.
+.\" Source: src/dstard.c
+.TH "DSTARD" "8" "December 30, 2026" "ka9q-radio" "ka9q-radio Manual"
+.SH NAME
+dstard \- decode D-STAR channels from radiod
+.SH SYNOPSIS
+.B dstard
+.RI "[options] [-I input ...] [-R output] [-f file] [input ...]"
+.SH DESCRIPTION
+dstard listens to one or more multicast groups carrying complex baseband (I/Q)
+channels from radiod and decodes every D-STAR (DV, GMSK) channel on them, each
+channel in its own thread. It logs every call with the callsigns of its radio
+header (source and its suffix, destination, and the two repeaters), its flags,
+and from the slow data the text message and the position (D-PRS or NMEA) if the
+radio sends them.
+.PP
+The speech (AMBE) can be sent as 8 kHz RTP audio streams that monitor plays and
+pcmrecord records (when dstard is built with a vocoder that has D-STAR's AMBE:
+make VOCODER=, mbelib by default when it is found; see p25d(8)). A channel's
+stream has the channel's SSRC.
+.PP
+This page is a summary. docs/dstard.md in ka9q-radio-digital describes the radiod
+configuration, the calls and the log in full.
+.SH OPTIONS
+.TP
+.B "\-I group, \-\-input group"
+Add an input group. May be repeated; positional groups are also accepted.
+.TP
+.B "\-R group, \-\-pcm\-out group"
+Send decoded speech to this multicast group. Without it no audio is sent.
+Needs a dstard built with a vocoder.
+.TP
+.B "\-N name, \-\-name name"
+Name the voice output is advertised under. Default dstard.
+.TP
+.B "\-T ttl, \-\-ttl ttl"
+Multicast TTL of the voice output. Default 0: this host only.
+.TP
+.B "\-p tos, \-\-tos tos"
+IP type of service of the voice output. Default 184 (expedited forwarding).
+.TP
+.B "\-f file, \-\-config file"
+Channels to ask radiod for: see CONFIGURATION FILE.
+.TP
+.B "\-S ssrc, \-\-ssrc ssrc"
+Decode only this channel.
+.TP
+.B "\-o source, \-\-source source"
+Accept only this sender, by name or address (source-specific multicast).
+.TP
+.B "\-A interface, \-\-iface interface"
+Set default multicast interface.
+.TP
+.B "\-t seconds, \-\-timeout seconds"
+Close a channel after this long without data. Default 20.
+.TP
+.B "\-u seconds, \-\-update seconds"
+Interval between the status lines that \-v turns on. Default 10.
+.TP
+.B "\-l locale, \-\-locale locale"
+Locale for number formatting. Default $LANG.
+.TP
+.B "\-v, \-\-verbose"
+Also log a status line for each channel. Twice: also each gain and loss of
+frame sync.
+.TP
+.B "\-V, \-\-version"
+Print version and exit.
+.SH RADIOD CONFIGURATION
+dstard needs I/Q, not demodulated audio, at 19.2 kHz (four samples a bit),
+with a filter of +/\-6.25 kHz. The AGC must be off. See
+examples/fragments/dstar.conf in ka9q-radio's shared data folder
+(/usr/local/share/ka9q-radio by default).
+.SH CONFIGURATION FILE
+With \-f file, dstard asks radiod for the channels the file lists itself, and
+radiod's own configuration needs only "data =" and "ttl =" in its [global]
+section. The file is in radiod's style: sections of key = value.
+.PP
+.nf
+[global]
+radio = airspy.local
+data = dstar\-iq.local
+
+[Repeaters]
+freq = "145m6700 446m5750"
+.fi
+.PP
+radio is radiod's status group (the "status =" of its [global] section); data is
+the group the channels go to, which dstard listens to without being told on the
+command line (default: the one group given there). samprate, low, high, encoding
+and gain are as in radiod's configuration (defaults 19200, \-6250, +6250, f32le,
+60). All of these may be in [global] or in a section of its own channels. freq
+lists a section's frequencies, which are all asked for unless request names
+some of them, or is "no". A file whose [global] names no radio asks for
+nothing.
+.PP
+A frequency radiod already sends to the same group is used as it is and never
+changed or released. The others are kept alive while dstard runs, asked for again
+after radiod restarts, and released when dstard stops.
+.SH SIGNALS
+SIGUSR1 raises the verbosity, SIGUSR2 lowers it. SIGTERM and SIGINT release the
+channels dstard asked for and end it.
+.SH EXAMPLES
+.EX
+dstard dstar-iq.local
+dstard -v -f dstard.conf -R dstar-pcm.local
+.EE
+.SH SEE ALSO
+.BR radiod (8),
+.BR p25d (8),
+.BR dmrd (8),
+.BR nxdnd (8),
+.BR monitor (1),
+.BR pcmrecord (1)

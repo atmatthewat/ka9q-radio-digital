@@ -1,0 +1,27 @@
+# systemd unit for the D-STAR decoder
+# The instance is the I/Q multicast group to decode, e.g., systemctl enable --now dstard@dstar-iq.local
+# Every channel (SSRC) on the group is decoded; events from all instances are appended to /var/log/dstard.log
+# For voice output add -R, e.g. with systemctl edit: ExecStart= then ExecStart=@sbindir@/dstard -R dstar-pcm.local %i
+# To have dstard ask radiod for its channels itself add -f file the same way, e.g. -f /etc/radio/dstard.conf
+
+[Unit]
+Description=D-STAR decoder %i
+Wants=lan.target
+After=lan.target
+
+[Service]
+User=radio
+Group=radio
+Type=simple
+StandardOutput=append:/var/log/dstard.log
+StandardError=journal
+ExecStart=@sbindir@/dstard %i
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+SyslogIdentifier=dstard@%i
+LogRateLimitBurst=200
+LogRateLimitIntervalSec=20
+
+[Install]
+WantedBy=multi-user.target

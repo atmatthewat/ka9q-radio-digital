@@ -6,7 +6,7 @@
 TOP := $(abspath ..)
 include $(TOP)/ka9q.mk
 
-DAEMONS = p25d dmrd nxdnd ysfd
+DAEMONS = p25d dmrd nxdnd ysfd dstard
 
 ## libraries
 # shared by every mode: I/Q input, symbol timing, FEC, Reed-Solomon, radiod channel requests, the channels
@@ -21,9 +21,11 @@ LIBDMR = dmrfec.o dmrtypes.o dmrrx.o dmrsink.o dmrmsg.o dmrcall.o dmrcsbk.o dmrs
 LIBNXDN = nxdnfec.o nxdnframe.o nxdnmsg.o nxdnrx.o nxdntrunk.o nxdnalias.o nxdnaudio.o
 # YSF; its voice uses p25audio.o and the P25 IMBE decoder
 LIBYSF = ysffec.o ysfgps.o ysfframe.o ysfrx.o ysfaudio.o
-LIBS = libdigital.a libp25.a libdmr.a libnxdn.a libysf.a
+# D-STAR; its voice uses p25audio.o
+LIBDSTAR = dstarfec.o dstarframe.o dstarrx.o dstargps.o dstarslow.o dstaraudio.o
+LIBS = libdigital.a libp25.a libdmr.a libnxdn.a libysf.a libdstar.a
 
-OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) $(LIBYSF) p25d.o dmrd.o nxdnd.o ysfd.o
+OBJS = $(LIBDIGITAL) $(LIBP25) $(LIBDMR) $(LIBNXDN) $(LIBYSF) $(LIBDSTAR) p25d.o dmrd.o nxdnd.o ysfd.o dstard.o
 
 .PHONY: all clean install uninstall
 all: $(DAEMONS) $(LIBS)
@@ -40,11 +42,15 @@ nxdnd: nxdnd.o libnxdn.a libp25.a libdigital.a $(KA9Q_DEPS)
 ysfd: ysfd.o libysf.a libp25.a libdigital.a $(KA9Q_DEPS)
 	$(CC) $(LDFLAGS) -o $@ ysfd.o libysf.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)
 
+dstard: dstard.o libdstar.a libp25.a libdigital.a $(KA9Q_DEPS)
+	$(CC) $(LDFLAGS) -o $@ dstard.o libdstar.a libp25.a libdigital.a $(KA9Q_LIBS) $(VOCODER_LIBS) -liniparser $(LDLIBS)
+
 libdigital.a: $(LIBDIGITAL)
 libp25.a: $(LIBP25)
 libdmr.a: $(LIBDMR)
 libnxdn.a: $(LIBNXDN)
 libysf.a: $(LIBYSF)
+libdstar.a: $(LIBDSTAR)
 $(LIBS):
 	rm -f $@
 	ar rcs $@ $^

@@ -11,7 +11,7 @@ SRC := $(TOP)/src
 # ours ahead of ka9q-radio's: a checkout of it may still hold older copies of these files
 override CPPFLAGS := -iquote $(SRC) -iquote $(TOP)/tests $(CPPFLAGS)
 BIN := bin
-TESTLIBS := $(SRC)/libysf.a $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
+TESTLIBS := $(SRC)/libdstar.a $(SRC)/libysf.a $(SRC)/libnxdn.a $(SRC)/libdmr.a $(SRC)/libp25.a $(SRC)/libdigital.a
 
 # p25/: message decoding, the trunking tracker's encryption rule, the Phase 1 framer, the
 # Reed-Solomon margin, symbol timing, channel requests
@@ -47,8 +47,13 @@ FAKERADIOD := $(BIN)/fakeradiod.o
 # tree with it
 VOCODER_TESTS := seam
 
+# dstar/: the channel coding and slow data, the receiver on signals from a generator written apart
+# from the decoder (dstargen.c), positions, and dstard's calls. dstar-framedump (not run here) reads
+# a recording
+DSTAR_TESTS := fec rx calls gps
+
 TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) $(addprefix ysf-,$(YSF_TESTS)) \
-	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS))
+	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS)) $(addprefix dstar-,$(DSTAR_TESTS))
 
 .PHONY: test clean
 test: $(addprefix run-,$(TESTS))
@@ -104,6 +109,16 @@ $(addprefix $(BIN)/dmr-,policy probe_purpose timeslots hold) $(BIN)/nxdn-hold: $
 
 $(BIN)/vocoder-seam: vocoder/seam.c $(BIN)/vocoder_pattern.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
+
+$(addprefix $(BIN)/dstar-,$(DSTAR_TESTS)): $(BIN)/dstar-%: dstar/%.c $(BIN)/dstargen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+$(BIN)/dstar-%: dstar/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
+	$(LINK)
+
+# The generator is the yardstick: built without the fast math the decoders use
+$(BIN)/dstargen.o: dstar/dstargen.c dstar/dstargen.h | $(BIN)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off -c -o $@ $<
 
 $(BIN)/vocoder_pattern.o: vocoder/vocoder_pattern.c | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
