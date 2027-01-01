@@ -1,5 +1,8 @@
 // M17 receiver for one carrier: the 4FSK front end and the framer (see m17rx.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
+// Adapted from nxdnrx.c (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later): its chain, with
+// M17's receive filter and rate
 #include <assert.h>
 #include <math.h>
 #include <stdatomic.h>

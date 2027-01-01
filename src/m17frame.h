@@ -1,7 +1,9 @@
 // M17 frames: the framer, which finds frames in the receiver's matched-filtered frequency and reads
 // each one's timing, level and carrier from its own symbols, and the frame split, from 192 symbol
 // levels to a decoded link setup, stream or packet frame. m17frame.c has the theory of operation
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
+// Adapted from nxdnframe.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _M17FRAME_H
 #define _M17FRAME_H 1
 

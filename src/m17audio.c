@@ -1,5 +1,6 @@
 // Voice output for the M17 decoder (see m17audio.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
 // The timing rules are nxdnaudio.c's (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +50,6 @@ struct m17_audio {
   bool repeated;                // and it has been, since
   uint8_t last[M17_PAYLOAD_BYTES];
   bool last_half;
-  uint32_t ssrc;
   struct m17_audio_stats stats;
 };
 
@@ -67,7 +67,6 @@ struct m17_audio *m17_audio_create(struct p25_audio_group *group,uint32_t ssrc){
   struct m17_audio *a = calloc(1,sizeof *a);
   if(a == NULL)
     return NULL;
-  a->ssrc = ssrc;
   a->out = p25_audio_create_pcm(group,ssrc);
 #if HAVE_CODEC2
   a->full = codec2_create(CODEC2_MODE_3200);
@@ -208,7 +207,7 @@ void m17_audio_poll(struct m17_audio *a,int64_t when){
 void m17_audio_set_description(struct m17_audio *a,char const *description){
   if(a == NULL)
     return;
-  p25_audio_set_stream(a->out,a->ssrc,description);
+  p25_audio_set_stream(a->out,0,description); // 0: the stream's own SSRC, whatever it was given
 }
 
 void m17_audio_set_signal(struct m17_audio *a,double frequency,float bb_power,float n0,float low,float high){

@@ -2,7 +2,9 @@
 // frequency correction, receive lowpass, FM discriminator, root raised cosine receive filter) joined to
 // the framer (m17frame.h), which reads each frame's timing, level and carrier from its own symbols.
 // m17rx.c has the theory of operation
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
+// Adapted from nxdnrx.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _M17RX_H
 #define _M17RX_H 1
 

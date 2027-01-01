@@ -66,16 +66,20 @@ TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addpref
 	$(addprefix m17-,$(M17_TESTS))
 
 .PHONY: test clean
+# A test that leaves checks out (no Codec 2, no multicast here) says so on a line starting "SKIPPED:";
+# the summary lists them, so a pass with checks left out can't pass for a whole one
 test: $(addprefix run-,$(TESTS))
 	@echo "make test: all $(words $(TESTS)) test programs passed"
+	@cd $(BIN) && for t in $(TESTS); do grep -h '^SKIPPED:' $$t.out 2>/dev/null | sed "s/^/  $$t: /"; done
 
 run-%: $(BIN)/%
 	@echo "== $*"
 	@$(BIN)/$* $(ARGS_$*) > $(BIN)/$*.out 2>&1 || { cat $(BIN)/$*.out; echo "FAILED: $*"; exit 1; }
+	@grep '^SKIPPED:' $(BIN)/$*.out || true
 	@tail -1 $(BIN)/$*.out
 
 LINK = $(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(filter-out $(KA9Q_DEPS),$(filter %.o,$^)) $(TESTLIBS) $(KA9Q_LIBS) \
-	$(VOCODER_LIBS) $(CODEC2_LIBS) -liniparser $(LDLIBS)
+	$(VOCODER_LIBS) $(EXTRA_LIBS) -liniparser $(LDLIBS)
 
 $(BIN)/p25-%: p25/%.c $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
@@ -133,7 +137,9 @@ $(BIN)/dstargen.o: dstar/dstargen.c dstar/dstargen.h | $(BIN)
 $(BIN)/vocoder_pattern.o: vocoder/vocoder_pattern.c | $(BIN)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
+# Codec 2 only here: a header without its library can't break the other modes' tests
 $(addprefix $(BIN)/m17-,$(M17_TESTS) framedump): override CPPFLAGS += $(CODEC2_CPPFLAGS)
+$(addprefix $(BIN)/m17-,$(M17_TESTS) framedump): EXTRA_LIBS := $(CODEC2_LIBS)
 $(addprefix $(BIN)/m17-,$(M17_TESTS) framedump): $(BIN)/m17-%: m17/%.c $(BIN)/m17gen.o $(BIN)/globals.o $(TESTLIBS) $(KA9Q_DEPS) | $(BIN)
 	$(LINK)
 

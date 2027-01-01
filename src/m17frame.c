@@ -1,5 +1,6 @@
 // M17 frames: framer and frame split (see m17frame.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
 // The framer is nxdnframe.c's (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later), its sync
 // search and proofs made M17's
 #include <assert.h>

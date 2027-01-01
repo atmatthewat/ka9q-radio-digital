@@ -537,7 +537,8 @@ struct p25_audio {
   struct p25_audio *next;  // in Audio_list
   struct outstream pcm;
   struct outstream frm;
-  struct p25_vocoder *vocoder[2]; // by codec, P25's two (IMBE, AMBE+2) only; NULL without speech output
+  struct p25_vocoder *vocoder[2]; // by codec, P25's two (IMBE, AMBE+2) only; NULL without speech output,
+                                  // or for another mode's speech (p25_audio_create_pcm(): no vocoders)
   uint32_t channel_ssrc;   // its own: the voice channel's, or the next above that no other has. Never changes
   uint32_t ssrc;           // the streams': its own, or what p25_audio_set_stream() chose
 
@@ -1173,8 +1174,13 @@ static void voice_arrival(struct p25_audio *a,struct voice_unit const *u,enum p2
   send_clear(a,u);
 }
 
+// A speech stream for another mode's vocoder (p25_audio_create_pcm()): P25 voice is not for it
+static bool pcm_only(struct p25_audio const *a){
+  return a->pcm.group != NULL && a->vocoder[P25_CODEC_IMBE] == NULL;
+}
+
 void p25_audio_unit(struct p25_audio *a,struct p25_frame const *frame,int64_t when,enum p25_audio_label label){
-  if(a == NULL || frame == NULL)
+  if(a == NULL || frame == NULL || pcm_only(a))
     return;
   int64_t const t = when != 0 ? when : gps_time_ns();
   a->nac = frame->nac;
@@ -1361,7 +1367,7 @@ static void p2_place(struct p25_audio const *a,struct voice_unit *h){
 }
 
 void p25_audio_burst(struct p25_audio *a,struct p25p2_burst const *b,int64_t when,enum p25_audio_label label){
-  if(a == NULL || b == NULL)
+  if(a == NULL || b == NULL || pcm_only(a))
     return;
   int64_t const t = when != 0 ? when : gps_time_ns();
   // The burst's place: superframe from the dibit clock, position k (0-4 voice, 5 SACCH) from its slot

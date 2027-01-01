@@ -1,7 +1,9 @@
 // Voice output for the M17 decoder: the stream frames' Codec 2 decoded to 8 kHz speech and sent as a
 // ka9q-radio audio stream, one stream per channel. Codec 2 is optional (CODEC2 in ka9q.mk): without it
 // there is no speech
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
+// Adapted from nxdnaudio.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _M17AUDIO_H
 #define _M17AUDIO_H 1
 

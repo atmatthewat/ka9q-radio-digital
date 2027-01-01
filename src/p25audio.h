@@ -135,7 +135,7 @@ struct p25_audio;
 // else the first above it that is free, and keeps it until destroyed
 struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc);
 // A speech stream for another mode's own vocoder (M17's Codec 2), whether or not this build has P25's:
-// fed by p25_audio_pcm() alone. NULL without a group
+// fed by p25_audio_pcm() alone (p25_audio_unit() and p25_audio_burst() ignore it). NULL without a group
 struct p25_audio *p25_audio_create_pcm(struct p25_audio_group *pcm,uint32_t ssrc);
 void p25_audio_destroy(struct p25_audio *a); // ends a transmission in progress
 uint32_t p25_audio_ssrc(struct p25_audio const *a); // the number it got

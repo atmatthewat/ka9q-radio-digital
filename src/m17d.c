@@ -2,7 +2,10 @@
 // Reads complex baseband (I/Q) RTP streams from radiod, runs one M17 receiver per SSRC and logs the
 // calls and packets it decodes, one timestamped line per event, on standard output; sends their voice
 // as RTP audio streams
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (M17)
+// main(), its options and decode_task() are adapted from nxdnd.c (Matthew Kaufman, KA6SQG, this
+// project, GPL-3.0-or-later)
 
 #include <assert.h>
 #include <errno.h>
@@ -49,19 +52,24 @@
 // marker (EoT). A call (a stream) starts at an LSF whose CRC passes, with its addresses (DST, SRC),
 // TYPE and META, or, joining a stream late or missing its LSF, at its first stream frame with none:
 // each stream frame's link information channel (LICH) carries a sixth of the LSF, so the six of a
-// superframe (240 ms) give it whole, checked by its CRC. It ends (M17 2.2, section 2.4) at the frame
-// whose number has its end-of-stream bit, at the EoT, at a new LSF, when the frame lock is lost (six
-// frame periods without a good frame, the specification's 240 ms), when the frame number goes back
-// or an LSF from the LICH names another source or destination (another transmission whose LSF and the
-// last's end were missed), or when the channel is retuned or closed. CALL_START is logged at a call's start with what is known
-// then, CALL_UPDATE when the LSF is first learned or its META says something new (a text message
-// complete, a position, extended callsigns), and CALL_END with how long the call lasted and how much
-// of it was voice. META may change at each superframe (a GNSS position does), so each LSF the LICH
-// gives is read again. Text from the air is logged with anything but printable ASCII as '?', a
-// message's quotes as '.
+// superframe (240 ms) give it whole, checked by its CRC. It ends (M17 2.2, section 2.4) at the EoT, at
+// a new LSF, when the frame lock is lost (six frame periods without a good frame, the specification's
+// 240 ms; logged as an end if the end-of-stream bit came), when the frame number goes back or an LSF
+// from the LICH names another source or destination (another transmission whose LSF and the last's
+// end were missed), or when the channel is retuned or closed. The frame number and its end-of-stream
+// bit have no CRC, and a frame decoded to the wrong codeword reads clean: so the bit alone ends
+// nothing, and a number is believed when it is the last believed moved on by the frame periods since,
+// or when the next clean frame's is it moved on so (frame_number()). CALL_START is logged at a call's
+// start with what is known then, CALL_UPDATE when the LSF is first learned or its META says something
+// new (a text message complete, a position, extended callsigns), and CALL_END with how long the call
+// lasted and how much of it was voice. META may change at each superframe (a GNSS position does), so
+// each LSF the LICH gives is read again. Text from the air is logged with anything but printable ASCII
+// as '?', a message's quotes as '.
 //
 // Packets. A packet transmission's LSF and frames (up to 33 of 25 bytes) are put together and the
-// packet's CRC checked (m17fec.c); PACKET is logged with its addresses and protocol, and an SMS's text.
+// packet's CRC checked (m17fec.c); PACKET is logged with its addresses and protocol, and an SMS's text;
+// an encrypted one (its LSF says so) with its cipher and length only, as the specification has it
+// discarded.
 // A packet that misses a frame or fails its CRC is logged as such at the EoT or the lock's loss.
 //
 // Signed streams (TYPE's signed bit) end with an authentication frame (number 7FFB: the signer's
@@ -110,14 +118,24 @@ struct decoder {
   double call_start_rx;      // and the receiver's (seconds into its signal): the call's timeline
   double call_last_rx;       // is call_start plus the receiver's time since
   uint64_t voice_frames;     // 40 ms frames of voice
+  // Frame numbers have no CRC, and a frame decoded to the wrong codeword reads clean: a number is
+  // believed when it is the last believed moved on by the frame periods since, or when the next clean
+  // frame's is it moved on so (a candidate until then)
   bool have_fn;
-  uint16_t last_fn;          // the last frame number read clean (end bit cleared)
+  uint16_t last_fn;          // the last frame number believed (end bit cleared)
+  double last_fn_time;       // its frame's receiver time, seconds
+  bool have_candidate;
+  uint16_t candidate_fn;     // a number out of step, not yet believed
+  double candidate_time;
+  bool eos;                  // the end of stream bit read, not yet confirmed by the EoT or the lock's loss
   struct m17_text text;
   char message[M17_TEXT_MAX + 1];
   bool have_position;
   struct m17_gnss gnss;
   char origin[M17_ADDRESS_TEXT],reflector[M17_ADDRESS_TEXT]; // extended callsigns
   char signer[M17_ADDRESS_TEXT];
+  char pending_signer[M17_ADDRESS_TEXT]; // from a clean authentication frame, till the next clean frame
+  double pending_signer_time;            // that frame's receiver time
 
   // The packet in progress
   bool in_packet;            // frames or an LSF of one
@@ -439,14 +457,15 @@ static int lsf_text(char *out,size_t size,bool have,uint8_t const lsf[M17_LSF_BY
     return snprintf(out,size,"src=? dst=?");
   char src[M17_ADDRESS_TEXT],dst[M17_ADDRESS_TEXT];
   struct m17_type const t = m17_type_of(lsf);
-  int n = snprintf(out,size,"src=%s dst=%s",m17_address_text(src,lsf + 6),m17_address_text(dst,lsf));
+  // (quoted: base-40 has a space, so a reflector's module is "M17-XYZ A")
+  int n = snprintf(out,size,"src=\"%s\" dst=\"%s\"",m17_address_text(src,lsf + 6),m17_address_text(dst,lsf));
   if(n >= 0 && (size_t)n < size && t.stream)
     n += snprintf(out + n,size - (size_t)n," %s",m17_data_name(t.data));
   if(n >= 0 && (size_t)n < size && t.can != 0)
     n += snprintf(out + n,size - (size_t)n," can=%d",t.can);
-  char const *enc = t.stream ? m17_encryption_name(t) : NULL;
-  if(n >= 0 && (size_t)n < size && enc != NULL)
-    n += snprintf(out + n,size - (size_t)n," enc=%s",enc);
+  char const *cipher = m17_encryption_name(t); // (a packet's too: it is then not read)
+  if(n >= 0 && (size_t)n < size && cipher != NULL)
+    n += snprintf(out + n,size - (size_t)n," cipher=%s",cipher);
   if(n >= 0 && (size_t)n < size && t.stream && t.signed_stream)
     n += snprintf(out + n,size - (size_t)n," signed");
   return n;
@@ -458,17 +477,18 @@ static int position_text(char *out,size_t size,struct m17_gnss const *g){
   if(n >= 0 && (size_t)n < size && g->altitude_valid)
     n += snprintf(out + n,size - (size_t)n," alt=%.0f",g->altitude);
   if(n >= 0 && (size_t)n < size && g->velocity_valid)
-    n += snprintf(out + n,size - (size_t)n," speed=%.1f bearing=%d",g->speed,g->bearing);
+    n += snprintf(out + n,size - (size_t)n," speed=%ld.%ld bearing=%d",lround(g->speed * 10) / 10,
+                  lround(g->speed * 10) % 10,g->bearing); // (a point, whatever the locale's)
   return n;
 }
 static void call_text(struct decoder const *dp,char *out,size_t size){
   int n = lsf_text(out,size,dp->have_lsf,dp->lsf);
   if(n >= 0 && (size_t)n < size && dp->origin[0] != '\0')
-    n += snprintf(out + n,size - (size_t)n," orig=%s",dp->origin);
+    n += snprintf(out + n,size - (size_t)n," orig=\"%s\"",dp->origin);
   if(n >= 0 && (size_t)n < size && dp->reflector[0] != '\0')
-    n += snprintf(out + n,size - (size_t)n," refl=%s",dp->reflector);
+    n += snprintf(out + n,size - (size_t)n," refl=\"%s\"",dp->reflector);
   if(n >= 0 && (size_t)n < size && dp->signer[0] != '\0')
-    n += snprintf(out + n,size - (size_t)n," signer=%s",dp->signer);
+    n += snprintf(out + n,size - (size_t)n," signer=\"%s\"",dp->signer);
   if(n >= 0 && (size_t)n < size && dp->message[0] != '\0')
     n += snprintf(out + n,size - (size_t)n," msg=\"%s\"",dp->message);
   if(n >= 0 && (size_t)n < size && dp->have_position)
@@ -507,10 +527,10 @@ static void start_call(struct decoder *dp,int64_t when,double rx_time){
   dp->call_start = when;
   dp->call_start_rx = dp->call_last_rx = rx_time;
   dp->voice_frames = 0;
-  dp->have_fn = false;
+  dp->have_fn = dp->have_candidate = dp->eos = false;
   m17_lich_reset(&dp->lich);
   m17_text_reset(&dp->text);
-  dp->message[0] = dp->origin[0] = dp->reflector[0] = dp->signer[0] = '\0';
+  dp->message[0] = dp->origin[0] = dp->reflector[0] = dp->signer[0] = dp->pending_signer[0] = '\0';
   dp->have_position = false;
 }
 static bool same_parties(uint8_t const a[M17_LSF_BYTES],uint8_t const b[M17_LSF_BYTES]){
@@ -643,6 +663,14 @@ static void packet_frame(struct decoder *dp,struct m17_received const *r,int64_t
   }
   dp->packets++;
   dp->in_packet = false;
+  if(dp->packet_lsf && m17_type_of(dp->packet_lsf_bytes).encryption != M17_ENCRYPTION_NONE){
+    // Encrypted (the LSF says, and lsf_text() logs its cipher): the spec has it discarded, so its
+    // length only, nothing of what it holds
+    char what[64];
+    snprintf(what,sizeof what,"bytes=%d",dp->packet.length);
+    packet_event(dp,what);
+    return;
+  }
   int used = 0;
   long const protocol = m17_packet_protocol(dp->packet.data,dp->packet.length,&used);
   char what[256];
@@ -675,7 +703,7 @@ static void on_lock(void *arg,bool locked){
     decoder_event(dp,dp->block_time,"frame sync %s",locked ? "acquired" : "lost");
   if(!locked){
     m17_lich_reset(&dp->lich);
-    end_call(dp,"lost");
+    end_call(dp,dp->eos ? "end" : "lost"); // an end of stream bit, confirmed by the signal's going
     end_packet(dp,"lost");
   }
 }
@@ -699,6 +727,42 @@ static void lich_chunk(struct decoder *dp,struct m17_frame const *f,double rx_ti
   bool const first = !dp->have_lsf;
   if(take_lsf(dp,dp->lich.lsf) || first)
     call_event(dp,rx_time,"CALL_UPDATE");
+}
+
+// Frame periods from one receiver time to another
+static long periods(double from,double to){
+  return lround((to - from) / (Frame_ns * 1e-9));
+}
+
+// A clean stream frame's number, at receiver time 'time': true if it, with a clean frame before it,
+// says a new stream has begun (the number gone back, not wrapping). A number that is the last believed
+// moved on by the frame periods since (frames lost between) is believed; one that isn't is a candidate,
+// believed when the next clean frame's is the candidate moved on so. A number out of step in one frame,
+// ahead or behind, is not believed, and the next right one clears it
+static bool frame_number(struct decoder *dp,uint16_t number,double time){
+  if(!dp->have_fn){ // a call's first (a new one's numbering starts here)
+    dp->last_fn = number;
+    dp->last_fn_time = time;
+    dp->have_fn = true;
+    return false;
+  }
+  if(number == ((dp->last_fn + periods(dp->last_fn_time,time)) & 0x7FFF)){
+    dp->last_fn = number;
+    dp->last_fn_time = time;
+    dp->have_candidate = false;
+    return false;
+  }
+  if(dp->have_candidate && number == ((dp->candidate_fn + periods(dp->candidate_time,time)) & 0x7FFF)){
+    bool const back = dp->candidate_fn < dp->last_fn && !(dp->last_fn >= 0x7F00 && dp->candidate_fn < 0x100);
+    dp->last_fn = number;
+    dp->last_fn_time = time;
+    dp->have_candidate = false;
+    return back; // (a jump ahead is the same stream's: a signed stream's authentication frame)
+  }
+  dp->candidate_fn = number;
+  dp->candidate_time = time;
+  dp->have_candidate = true;
+  return false;
 }
 
 // Each frame, as the receiver reads it
@@ -728,7 +792,7 @@ static void on_frame(void *arg,struct m17_received const *r){
     take_lsf(dp,f->lsf);
     call_event(dp,r->time,"CALL_START");
     return;
-  case M17_KIND_EOT:
+  case M17_KIND_EOT: // (which confirms an end of stream bit, if one came)
     end_call(dp,"end");
     end_packet(dp,"end");
     return;
@@ -745,12 +809,14 @@ static void on_frame(void *arg,struct m17_received const *r){
   dp->frames++;
   uint16_t const number = f->fn & 0x7FFF;
   bool const erased = f->errors > M17_MAX_STREAM_ERRORS;
-  // A frame number that goes back (not wrapping) is another stream: its LSF and the last one's end
-  // were missed. Only a frame read clean is believed: the number has no CRC
-  if(dp->in_call && dp->have_fn && f->errors <= M17_MAX_STREAM_ERRORS / 4 && number < dp->last_fn
-     && !(dp->last_fn >= 0x7F00 && number < 0x100)){
+  bool const clean = f->errors <= M17_MAX_STREAM_ERRORS / 4;
+  // A frame number that goes back (not wrapping) is another stream, its LSF and the last one's end
+  // missed: believed only from two clean frames, the second the first moved on by the periods between
+  bool new_stream = false;
+  if(clean)
+    new_stream = frame_number(dp,number,r->time);
+  if(new_stream && dp->in_call)
     end_call(dp,"new stream");
-  }
   if(!dp->in_call){
     end_packet(dp,"stream");
     start_call(dp,when,r->time);
@@ -758,22 +824,26 @@ static void on_frame(void *arg,struct m17_received const *r){
   }
   lich_chunk(dp,f,r->time,when); // (may end the call and start another: this frame is the new one's)
   dp->call_last_rx = r->time;
-
-  bool const clean = f->errors <= M17_MAX_STREAM_ERRORS / 4;
-  if(clean){
-    dp->last_fn = number;
-    dp->have_fn = true;
+  if(clean && !dp->have_fn) // (a new call's, when frame_number() said the last one ended)
+    frame_number(dp,number,r->time);
+  // The authentication frame comes once, and has no CRC: its signer, from a clean one, is taken when
+  // the next clean frame is a signature frame numbered as the periods since say (a frame decoded to the
+  // wrong codeword seldom keeps its number, and the next is a frame of its own). Any other clean
+  // frame first drops it
+  if(clean && number != Auth_fn && dp->pending_signer[0] != '\0'){
+    if(number > Auth_fn && number - Auth_fn == periods(dp->pending_signer_time,r->time)
+       && strcmp(dp->pending_signer,dp->signer) != 0){
+      strcpy(dp->signer,dp->pending_signer);
+      call_event(dp,r->time,"CALL_UPDATE");
+    }
+    dp->pending_signer[0] = '\0';
   }
   struct m17_type const t = m17_type_of(dp->lsf);
   bool const signature = dp->have_lsf && t.signed_stream && number >= Auth_fn;
   if(signature){
-    if(number == Auth_fn && !erased){
-      char signer[M17_ADDRESS_TEXT];
-      m17_address_text(signer,f->payload);
-      if(strcmp(signer,dp->signer) != 0){
-        strcpy(dp->signer,signer);
-        call_event(dp,r->time,"CALL_UPDATE");
-      }
+    if(number == Auth_fn && clean){
+      m17_address_text(dp->pending_signer,f->payload);
+      dp->pending_signer_time = r->time;
     }
   } else if(dp->have_lsf && (t.data == M17_DATA_VOICE || t.data == M17_DATA_VOICE_DATA)
             && t.encryption == M17_ENCRYPTION_NONE){
@@ -781,9 +851,10 @@ static void on_frame(void *arg,struct m17_received const *r){
     if(!erased)
       dp->voice_frames++;
   }
-  // The end of stream bit, believed as the number is: else the EoT or the lock's loss ends the call
-  if(clean && (f->fn & 0x8000))
-    end_call(dp,"end");
+  // The end of stream bit, no surer than the number: the call ends at the EoT or the lock's loss,
+  // logged "end" if the bit came; a clean frame without it after says it was wrong
+  if(clean)
+    dp->eos = (f->fn & 0x8000) != 0;
 }
 
 static void status_line(struct decoder const *dp){
