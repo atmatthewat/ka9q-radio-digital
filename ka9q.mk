@@ -145,6 +145,22 @@ ifeq ($(wildcard $(VOCODER_SRC)),)
   endif
 endif
 
+# Codec 2 (github.com/drowe67/codec2, LGPL-2.1) for M17's voice: m17d's own, apart from the vocoder above.
+# CODEC2=yes or no; without it, yes if codec2/codec2.h is found. CODEC2_LIBS (default -lcodec2) are added
+# when m17d and its tests are linked. Without Codec 2 m17d decodes and logs calls and sends no speech
+CODEC2 ?=
+ifeq ($(strip $(CODEC2)),)
+  HAS_CODEC2 := $(shell printf '\043include <codec2/codec2.h>\n' | $(CC) $(CPPFLAGS) $(INCLUDES) -E - >/dev/null 2>&1 && echo 1)
+  override CODEC2 := $(if $(HAS_CODEC2),yes,no)
+endif
+ifeq ($(CODEC2),yes)
+  CODEC2_CPPFLAGS := -DHAVE_CODEC2=1
+  CODEC2_LIBS ?= -lcodec2
+else
+  CODEC2_CPPFLAGS :=
+  CODEC2_LIBS :=
+endif
+
 ifeq ($(BUILD),debug)
   DOPTS += -g
 else

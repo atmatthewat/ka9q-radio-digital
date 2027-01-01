@@ -34,22 +34,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libbsd-dev libiniparser-dev libopus-dev \
-            libfftw3-dev libusb-1.0-0-dev libncurses-dev libogg-dev libsamplerate0-dev
+            libfftw3-dev libusb-1.0-0-dev libncurses-dev libogg-dev libsamplerate0-dev libcodec2-dev
           # radiod and these tests send multicast on the loopback interface
           sudo ip link set dev lo multicast on
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install iniparser opus fftw libusb ncurses gettext libsamplerate
+        run: brew install iniparser opus fftw libusb ncurses gettext libsamplerate codec2
 
       - name: Build ka9q-radio's libraries
         run: make -C ka9q-radio/src -j4 config_paths.h libstatus.a libdsp.a libradio.a avahi.o
 
+      # Codec 2 is installed above, so m17d's voice must be built and tested: CODEC2=yes fails if it
+      # isn't found, where the default would quietly leave the voice out
       - name: Build
-        run: make -C ka9q-radio-digital -j4 NATIVE=0
+        run: make -C ka9q-radio-digital -j4 NATIVE=0 CODEC2=yes
 
       - name: Test
-        run: make -C ka9q-radio-digital -j4 NATIVE=0 test
+        run: make -C ka9q-radio-digital -j4 NATIVE=0 CODEC2=yes test
 
       - name: Install and uninstall
         run: |

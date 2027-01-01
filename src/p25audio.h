@@ -27,6 +27,10 @@ enum p25_voice {
 enum p25_codec {
   P25_CODEC_IMBE = 0,      // Phase 1 full rate: 88 information bits per frame (TIA-102.BABA)
   P25_CODEC_AMBE2,         // Phase 2 half rate: 49 information bits per frame (TIA-102.BABA-1)
+  P25_CODEC_AMBE,          // D-STAR's AMBE half rate: 48 information bits per frame (vocoder.h)
+};
+enum {
+  P25_AMBE_INFO_BITS = 48, // P25_CODEC_AMBE's information bits
 };
 
 // Vocoder: the frame repeat and muting rules applied here (IMBE: TIA-102.BABA's, from the error
@@ -38,8 +42,11 @@ char const *p25_vocoder_name(enum p25_codec codec); // e.g. "mbelib 1.3.0"; NULL
 struct p25_vocoder *p25_vocoder_create(enum p25_codec codec); // NULL when there is no vocoder
 void p25_vocoder_reset(struct p25_vocoder *v); // start of a transmission
 // One frame: its information bits, one per byte (IMBE: u0-u7, struct p25_imbe u[]; AMBE+2:
-// struct p25p2_ambe bits[]), and two error counts (IMBE: e0 in c0 and the total in c0-c6;
-// AMBE+2: bits corrected in u0, and in u0 and u1: struct p25p2_ambe data_errors[0] and their sum).
+// struct p25p2_ambe bits[]; AMBE: vocoder.h's 48), and two error counts (IMBE: e0 in c0 and the
+// total in c0-c6; AMBE+2 and AMBE: bits corrected in u0, and in u0 and u1: struct p25p2_ambe
+// data_errors[0] and their sum). AMBE is decoded by AMBE+2's rules. A decoder of another mode makes
+// its own (as dstaraudio.c does) and sends the speech with p25_audio_pcm(); p25_audio_create() still
+// needs the IMBE and AMBE+2 vocoders for a speech stream, whatever the mode
 // bits == NULL marks a lost frame. Writes 160 samples at 8 kHz
 enum p25_voice p25_vocoder_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int e0,int total);
 void p25_vocoder_destroy(struct p25_vocoder *v);
@@ -127,6 +134,9 @@ struct p25_audio;
 // (those no p25_audio_set_stream() names): it gets that one unless another p25_audio has it,
 // else the first above it that is free, and keeps it until destroyed
 struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc);
+// A speech stream for another mode's own vocoder (M17's Codec 2), whether or not this build has P25's:
+// fed by p25_audio_pcm() alone (p25_audio_unit() and p25_audio_burst() ignore it). NULL without a group
+struct p25_audio *p25_audio_create_pcm(struct p25_audio_group *pcm,uint32_t ssrc);
 void p25_audio_destroy(struct p25_audio *a); // ends a transmission in progress
 uint32_t p25_audio_ssrc(struct p25_audio const *a); // the number it got
 // Times ('when') are the IQ sender's clock, ns since the GPS epoch (0: not known, use our own clock).

@@ -10,6 +10,9 @@ which *monitor* plays and *pcmrecord* records. There is one daemon per mode:
 - **dmrd**: DMR (ETSI TS 102 361), conventional, Capacity Plus, Tier III, Connect Plus, Capacity Max and
   Hytera, with voting between repeaters that carry the same call
 - **nxdnd**: NXDN (TS 1-A), 4800 and 9600 bps, conventional and Type-C trunked
+- **ysfd**: Yaesu System Fusion (C4FM), DN and VW voice, conventional
+- **dstard**: D-STAR voice (DV), with the slow data's text message and position, conventional
+- **m17d**: M17, voice streams and packets, with the link setup's text, position and extended callsigns
 
 Recording and uploading are left to other tools (*pcmrecord*, for one). More digital modes may follow,
 each as a daemon of its own.
@@ -23,10 +26,13 @@ systemd template units named after the input group, and ka9q-radio's own status 
   `libdsp.a` and `libradio.a`, and what those need (iniparser, opus and fftw; libbsd on Linux). The date is
   when `client_status.h` came in, which the decoders read *radiod*'s status with; the build says so when
   ka9q-radio is older.
-- A vocoder, optional: the IMBE and AMBE+2 speech decoding, a back end chosen at build time (see
+- A vocoder, optional: the IMBE, AMBE+2 and AMBE (D-STAR) speech decoding, a back end chosen at build time (see
   [The vocoder](#the-vocoder)). The default is **mbelib** (https://github.com/szechyjs/mbelib) when its
   header `mbelib.h` is found. Without a vocoder the daemons still decode and log everything, and *p25d*
   can still send the vocoder frames themselves (`-F`) for a vocoder of your own.
+- Codec 2, optional, for M17's speech: the library (https://github.com/drowe67/codec2, libcodec2 in most
+  distributions), used when its header `codec2/codec2.h` is found (`make CODEC2=no` to build without it).
+  It is *m17d*'s own, apart from the vocoder above. Without it *m17d* still decodes and logs everything.
 - GNU make and a C compiler (gcc or clang); Linux or macOS.
 
 ## Building
@@ -84,11 +90,12 @@ ka9q-radio itself (`sudo ip link set dev lo multicast on`).
     sudo make install
     sudo make uninstall         # to remove it again
 
-This installs `p25d`, `dmrd` and `nxdnd` in `/usr/local/sbin`, their man pages in section 8, the systemd
-units `p25d@.service`, `dmrd@.service` and `nxdnd@.service` in `/etc/systemd/system`, and the example
-*radiod* sections and sites files under `/usr/local/share/ka9q-radio/examples` (where ka9q-radio puts its
-own). With ka9q-radio's `pkg-config` file the directories are the ones ka9q-radio was installed with.
-`DESTDIR` works for staged installs.
+This installs `p25d`, `dmrd`, `nxdnd`, `ysfd`, `dstard` and `m17d` in `/usr/local/sbin`, their man pages in
+section 8, the systemd units `p25d@.service`, `dmrd@.service`, `nxdnd@.service`, `ysfd@.service`,
+`dstard@.service` and `m17d@.service` in `/etc/systemd/system`, and the example *radiod* sections and sites
+files under `/usr/local/share/ka9q-radio/examples` (where ka9q-radio puts its own). With ka9q-radio's
+`pkg-config` file the directories are the ones ka9q-radio was installed with. `DESTDIR` works for staged
+installs.
 
 ## Quick start
 
@@ -124,9 +131,10 @@ Then decode them and send the speech of clear calls to `p25-pcm.local`:
 
     p25d -f /etc/radio/p25d.conf -R p25-pcm.local
 
-*dmrd* and *nxdnd* take the same file with `-f`; theirs can also describe trunked sites. Examples:
-`config/examples/p25d.conf`, `dmrd-sites.conf` and `nxdnd-sites.conf`. The front end must cover all of the
-channels at once. Channels *radiod* has already, yours or another program's, are never changed.
+*dmrd*, *nxdnd*, *ysfd*, *dstard* and *m17d* take the same file with `-f`; *dmrd*'s and *nxdnd*'s can also
+describe trunked sites. Examples: `config/examples/p25d.conf`, `dmrd-sites.conf`, `nxdnd-sites.conf`,
+`ysfd.conf`, `dstard.conf` and `m17d.conf`. The front end must cover all of the channels at once. Channels
+*radiod* has already, yours or another program's, are never changed.
 
 ### In *radiod*'s configuration
 
@@ -167,6 +175,24 @@ or as a service, logging to `/var/log/p25d.log`:
     nxdnd -R nxdn-pcm.local nxdn-iq.local
     sudo systemctl enable --now nxdnd@nxdn-iq.local
 
+**YSF.** The P25 section with `low = -6250`, `high = +6250` and `data = ysf-iq.local` (see
+`config/examples/fragments/ysf.conf`):
+
+    ysfd -R ysf-pcm.local ysf-iq.local
+    sudo systemctl enable --now ysfd@ysf-iq.local
+
+**D-STAR.** The P25 section with `low = -6250`, `high = +6250` and `data = dstar-iq.local` (see
+`config/examples/fragments/dstar.conf`):
+
+    dstard -R dstar-pcm.local dstar-iq.local
+    sudo systemctl enable --now dstard@dstar-iq.local
+
+**M17.** `samprate = 19200` with `low = -6250`, `high = +6250` and `data = m17-iq.local` (see
+`config/examples/fragments/m17.conf`):
+
+    m17d -R m17-pcm.local m17-iq.local
+    sudo systemctl enable --now m17d@m17-iq.local
+
 Play the speech with ka9q-radio's `monitor p25-pcm.local`, or record it with `pcmrecord`.
 
 ## Documentation
@@ -175,7 +201,10 @@ Play the speech with ka9q-radio's `monitor p25-pcm.local`, or record it with `pc
   encryption rule, the vocoder frame stream's format, the log, and what has been tested
 - [docs/dmrd.md](docs/dmrd.md): the same for DMR, with sites files, voting and the packet data stream
 - [docs/nxdnd.md](docs/nxdnd.md): the same for NXDN
-- the man pages `p25d(8)`, `dmrd(8)` and `nxdnd(8)` (in `docs/`)
+- [docs/ysfd.md](docs/ysfd.md): the same for YSF
+- [docs/dstard.md](docs/dstard.md): the same for D-STAR
+- [docs/m17d.md](docs/m17d.md): the same for M17
+- the man pages `p25d(8)`, `dmrd(8)`, `nxdnd(8)`, `ysfd(8)`, `dstard(8)` and `m17d(8)` (in `docs/`)
 
 ## Stability
 

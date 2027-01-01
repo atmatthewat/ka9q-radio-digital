@@ -2,7 +2,8 @@
 // back end (vocoder_pattern.c), whose 20 ms say which frame they came from, P25 Phase 1 and Phase 2
 // voice units go in to the audio module, and the RTP packets it sends (sendto() captured) must
 // carry the stand-in's frames in order, with the frame rules applied on our side of the seam:
-// repeats, a lost voice unit repeated then muted, an invalid IMBE frame and a silent AMBE+2 frame
+// repeats, a lost voice unit repeated then muted, an invalid IMBE frame and a silent AMBE+2 frame.
+// D-STAR's AMBE, which goes through p25_vocoder_decode() alone, by AMBE+2's rules
 // Copyright 2026, Matthew Kaufman, KA6SQG
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -189,6 +190,57 @@ static void lost_ambe(void){
   p25_vocoder_destroy(v);
 }
 
+// D-STAR's AMBE (48 bits) by AMBE+2's rules: a clean frame spoken, one with errs2 4 repeated, a
+// silent one muted, a lost one the last frame again (a repeat; after the silent one, silent too),
+// and each frame's 48 bits reaching the back end as given (a lost one's, the last frame's)
+static void dstar_ambe(void){
+  struct p25_vocoder *v = p25_vocoder_create(P25_CODEC_AMBE);
+  char const *name = p25_vocoder_name(P25_CODEC_AMBE);
+  if(v == NULL || name == NULL || strcmp(name,PATTERN_NAME) != 0){
+    printf("FAIL D-STAR AMBE: no vocoder\n");
+    Fails++;
+    p25_vocoder_destroy(v);
+    return;
+  }
+  struct { uint16_t id; bool lost; int errs2; enum p25_voice want; uint16_t spoken; bool repeat; } const steps[] = {
+    { 0x1234, false, 0, P25_VOICE_SPEECH, 0x1234, false },
+    { 0x2345, false, 3, P25_VOICE_SPEECH, 0x2345, false },
+    { 0x3456, false, 4, P25_VOICE_REPEAT, 0x2345, true },
+    { 0x4567, true, 0, P25_VOICE_REPEAT, 0x2345, true },  // the last frame's bits again, with errs2 4
+    { 0xff00, false, 0, P25_VOICE_MUTED, 0, false },
+    { 0, true, 0, P25_VOICE_MUTED, 0, false },           // the silent frame again
+    { 0x5678, false, 0, P25_VOICE_SPEECH, 0x5678, false },
+  };
+  bool ok = true;
+  uint8_t last[P25_AMBE_INFO_BITS] = {0};
+  uint32_t seed = 12345;
+  for(size_t i=0; i < sizeof steps / sizeof steps[0]; i++){
+    uint8_t bits[P25_AMBE_INFO_BITS];
+    for(int k=16; k < P25_AMBE_INFO_BITS; k++){ // bits 16-47 vary from frame to frame
+      seed = seed * 1103515245u + 12345u;
+      bits[k] = (uint8_t)(seed >> 16 & 1);
+    }
+    set_id(bits,steps[i].id);
+    if(!steps[i].lost)
+      memcpy(last,bits,sizeof last);
+    int16_t pcm[P25_AUDIO_FRAME];
+    enum p25_voice const r = p25_vocoder_decode(v,pcm,steps[i].lost ? NULL : bits,0,steps[i].errs2);
+    bool good = r == steps[i].want && Pattern_nbits == P25_AMBE_INFO_BITS && memcmp(Pattern_bits,last,sizeof last) == 0;
+    if(r == P25_VOICE_MUTED)
+      for(int k=0; k < P25_AUDIO_FRAME; k++)
+        good &= pcm[k] == 0;
+    else
+      good &= pcm[0] == PATTERN_MAGIC && pcm[1] == VOCODER_AMBE && (uint16_t)pcm[2] == steps[i].spoken
+        && pcm[3] == steps[i].repeat;
+    if(!good)
+      printf("FAIL D-STAR AMBE step %zu: %d, frame %04x%s\n",i,(int)r,(uint16_t)pcm[2],pcm[3] ? " repeated" : "");
+    ok &= good;
+  }
+  printf("%s D-STAR AMBE: spoken, repeated, muted and lost by AMBE+2's rules\n",ok ? "ok  " : "FAIL");
+  Fails += !ok;
+  p25_vocoder_destroy(v);
+}
+
 int main(void){
   char const *imbe = p25_vocoder_name(P25_CODEC_IMBE);
   char const *ambe = p25_vocoder_name(P25_CODEC_AMBE2);
@@ -203,6 +255,7 @@ int main(void){
   phase1();
   phase2();
   lost_ambe();
+  dstar_ambe();
   printf("%s\n",Fails == 0 ? "ALL PASS" : "FAILED");
   return Fails != 0;
 }

@@ -161,23 +161,23 @@ static int const Ambe_repeat_errors = 3;  // AMBE+2: repeat a frame with more bi
 
 // (as int: gcc warns of a comparison between two enums)
 _Static_assert((int)P25_AUDIO_FRAME == (int)VOCODER_FRAME && (int)P25_AUDIO_SAMPRATE == (int)VOCODER_SAMPRATE,"vocoder frame");
-_Static_assert((int)P25_IMBE_INFO_BITS == (int)VOCODER_IMBE_BITS && (int)P25P2_AMBE_INFO_BITS == (int)VOCODER_AMBE2_BITS,
-	       "vocoder bits");
+_Static_assert((int)P25_IMBE_INFO_BITS == (int)VOCODER_IMBE_BITS && (int)P25P2_AMBE_INFO_BITS == (int)VOCODER_AMBE2_BITS
+	       && (int)P25_AMBE_INFO_BITS == (int)VOCODER_AMBE_BITS,"vocoder bits");
 
 struct p25_vocoder {
   enum p25_codec codec;
   struct vocoder *back;    // the back end's
   float error_rate;        // IMBE: epsilon R of TIA-102.BABA
   int repeats;             // consecutive frames repeated
-  uint8_t last[P25P2_AMBE_INFO_BITS]; // AMBE+2: the last frame, given again for a lost one
+  uint8_t last[P25P2_AMBE_INFO_BITS]; // AMBE+2 and AMBE: the last frame, given again for a lost one
 };
 
 static enum vocoder_codec back_codec(enum p25_codec codec){
-  return codec == P25_CODEC_IMBE ? VOCODER_IMBE : VOCODER_AMBE2;
+  return codec == P25_CODEC_IMBE ? VOCODER_IMBE : codec == P25_CODEC_AMBE2 ? VOCODER_AMBE2 : VOCODER_AMBE;
 }
 
 char const *p25_vocoder_name(enum p25_codec codec){
-  if(codec != P25_CODEC_IMBE && codec != P25_CODEC_AMBE2)
+  if(codec != P25_CODEC_IMBE && codec != P25_CODEC_AMBE2 && codec != P25_CODEC_AMBE)
     return NULL;
   return vocoder_name(back_codec(codec));
 }
@@ -224,10 +224,11 @@ static void mute(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME]){
 // were split off, kept as they were: the frame is always decoded; an erasure or tone frame
 // (VOCODER_SILENCE) is silence and a reset; otherwise it is repeated when errs2 > 3, and muted
 // (silence and a reset) after Max_repeats repeats in a row. A lost frame is the last one again with
-// errs2 4
+// errs2 4. AMBE (D-STAR) the same: mbelib's own AMBE decoding has the same rules
 static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int errs,int errs2){
   if(bits != NULL){
-    for(int i=0; i < P25P2_AMBE_INFO_BITS; i++)
+    int const n = v->codec == P25_CODEC_AMBE ? P25_AMBE_INFO_BITS : P25P2_AMBE_INFO_BITS;
+    for(int i=0; i < n; i++)
       v->last[i] = (uint8_t)(bits[i] & 1);
   } else {
     errs = 4;
@@ -262,7 +263,7 @@ static enum p25_voice ambe_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FR
 // data also seeds the mask of c1-c6) and a total above a threshold that rises with the rate
 enum p25_voice p25_vocoder_decode(struct p25_vocoder *v,int16_t pcm[P25_AUDIO_FRAME],uint8_t const *bits,int e0,int total){
   assert(v != NULL && pcm != NULL);
-  if(v->codec == P25_CODEC_AMBE2)
+  if(v->codec == P25_CODEC_AMBE2 || v->codec == P25_CODEC_AMBE)
     return ambe_decode(v,pcm,bits,e0,total);
   bool repeat = true; // a lost frame is repeated
   if(bits != NULL){
@@ -536,7 +537,8 @@ struct p25_audio {
   struct p25_audio *next;  // in Audio_list
   struct outstream pcm;
   struct outstream frm;
-  struct p25_vocoder *vocoder[2]; // by codec; NULL without speech output
+  struct p25_vocoder *vocoder[2]; // by codec, P25's two (IMBE, AMBE+2) only; NULL without speech output,
+                                  // or for another mode's speech (p25_audio_create_pcm(): no vocoders)
   uint32_t channel_ssrc;   // its own: the voice channel's, or the next above that no other has. Never changes
   uint32_t ssrc;           // the streams': its own, or what p25_audio_set_stream() chose
 
@@ -605,15 +607,14 @@ static bool ssrc_owned(uint32_t ssrc,struct p25_audio const *a){
   return false;
 }
 
-struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc){
-  if(pcm != NULL && p25_vocoder_name(P25_CODEC_IMBE) == NULL)
-    pcm = NULL; // built without a vocoder
+// 'vocoders': P25's, for the speech stream
+static struct p25_audio *create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc,bool vocoders){
   if(pcm == NULL && frames == NULL)
     return NULL;
   struct p25_audio *a = calloc(1,sizeof *a);
   if(a == NULL)
     return NULL;
-  if(pcm != NULL){
+  if(pcm != NULL && vocoders){
     a->vocoder[P25_CODEC_IMBE] = p25_vocoder_create(P25_CODEC_IMBE);
     a->vocoder[P25_CODEC_AMBE2] = p25_vocoder_create(P25_CODEC_AMBE2);
     if(a->vocoder[P25_CODEC_IMBE] == NULL || a->vocoder[P25_CODEC_AMBE2] == NULL){
@@ -637,6 +638,14 @@ struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_
   a->p2_k2 = 2;
   a->cycle = INT64_MIN;
   return a;
+}
+struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc){
+  if(pcm != NULL && p25_vocoder_name(P25_CODEC_IMBE) == NULL)
+    pcm = NULL; // built without a vocoder
+  return create(pcm,frames,ssrc,true);
+}
+struct p25_audio *p25_audio_create_pcm(struct p25_audio_group *pcm,uint32_t ssrc){
+  return create(pcm,NULL,ssrc,false);
 }
 
 static void end_transmission(struct p25_audio *a);
@@ -1165,8 +1174,13 @@ static void voice_arrival(struct p25_audio *a,struct voice_unit const *u,enum p2
   send_clear(a,u);
 }
 
+// A speech stream for another mode's vocoder (p25_audio_create_pcm()): P25 voice is not for it
+static bool pcm_only(struct p25_audio const *a){
+  return a->pcm.group != NULL && a->vocoder[P25_CODEC_IMBE] == NULL;
+}
+
 void p25_audio_unit(struct p25_audio *a,struct p25_frame const *frame,int64_t when,enum p25_audio_label label){
-  if(a == NULL || frame == NULL)
+  if(a == NULL || frame == NULL || pcm_only(a))
     return;
   int64_t const t = when != 0 ? when : gps_time_ns();
   a->nac = frame->nac;
@@ -1353,7 +1367,7 @@ static void p2_place(struct p25_audio const *a,struct voice_unit *h){
 }
 
 void p25_audio_burst(struct p25_audio *a,struct p25p2_burst const *b,int64_t when,enum p25_audio_label label){
-  if(a == NULL || b == NULL)
+  if(a == NULL || b == NULL || pcm_only(a))
     return;
   int64_t const t = when != 0 ? when : gps_time_ns();
   // The burst's place: superframe from the dibit clock, position k (0-4 voice, 5 SACCH) from its slot
