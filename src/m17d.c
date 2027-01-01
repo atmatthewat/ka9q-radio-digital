@@ -59,7 +59,8 @@
 // end were missed), or when the channel is retuned or closed. The frame number and its end-of-stream
 // bit have no CRC, and a frame decoded to the wrong codeword reads clean: so the bit alone ends
 // nothing, and a number is believed when it is the last believed moved on by the frame periods since,
-// or when the next clean frame's is it moved on so (frame_number()). CALL_START is logged at a call's
+// or when the next clean frame's is it moved on so (frame_number()); a call's first number only when
+// the next agrees. CALL_START is logged at a call's
 // start with what is known then, CALL_UPDATE when the LSF is first learned or its META says something
 // new (a text message complete, a position, extended callsigns), and CALL_END with how long the call
 // lasted and how much of it was voice. META may change at each superframe (a GNSS position does), so
@@ -120,8 +121,10 @@ struct decoder {
   uint64_t voice_frames;     // 40 ms frames of voice
   // Frame numbers have no CRC, and a frame decoded to the wrong codeword reads clean: a number is
   // believed when it is the last believed moved on by the frame periods since, or when the next clean
-  // frame's is it moved on so (a candidate until then)
+  // frame's is it moved on so (a candidate until then). A call's first number is believed only when
+  // the next clean frame's agrees with it
   bool have_fn;
+  bool fn_sure;              // the last number believed from two frames, not the call's first alone
   uint16_t last_fn;          // the last frame number believed (end bit cleared)
   double last_fn_time;       // its frame's receiver time, seconds
   bool have_candidate;
@@ -527,7 +530,7 @@ static void start_call(struct decoder *dp,int64_t when,double rx_time){
   dp->call_start = when;
   dp->call_start_rx = dp->call_last_rx = rx_time;
   dp->voice_frames = 0;
-  dp->have_fn = dp->have_candidate = dp->eos = false;
+  dp->have_fn = dp->fn_sure = dp->have_candidate = dp->eos = false;
   m17_lich_reset(&dp->lich);
   m17_text_reset(&dp->text);
   dp->message[0] = dp->origin[0] = dp->reflector[0] = dp->signer[0] = dp->pending_signer[0] = '\0';
@@ -738,17 +741,16 @@ static long periods(double from,double to){
 // says a new stream has begun (the number gone back, not wrapping). A number that is the last believed
 // moved on by the frame periods since (frames lost between) is believed; one that isn't is a candidate,
 // believed when the next clean frame's is the candidate moved on so. A number out of step in one frame,
-// ahead or behind, is not believed, and the next right one clears it
+// ahead or behind, is not believed, and the next right one clears it. A call's first number is only
+// taken until the next clean frame's agrees with it: one that doesn't takes its place (a wrong first
+// number would otherwise make the right ones that follow look gone back)
 static bool frame_number(struct decoder *dp,uint16_t number,double time){
-  if(!dp->have_fn){ // a call's first (a new one's numbering starts here)
+  bool const agrees = dp->have_fn && number == ((dp->last_fn + periods(dp->last_fn_time,time)) & 0x7FFF);
+  if(!dp->have_fn || !dp->fn_sure || agrees){
+    dp->fn_sure = agrees;
     dp->last_fn = number;
     dp->last_fn_time = time;
     dp->have_fn = true;
-    return false;
-  }
-  if(number == ((dp->last_fn + periods(dp->last_fn_time,time)) & 0x7FFF)){
-    dp->last_fn = number;
-    dp->last_fn_time = time;
     dp->have_candidate = false;
     return false;
   }

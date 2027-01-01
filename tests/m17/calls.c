@@ -415,6 +415,21 @@ int main(int argc,char *argv[]){
           count(log,"CALL_START"),count(log,"CALL_END"));
     CHECK(strstr(log,"CALL_END src=\"N0CALL\" dst=\"@ALL\" voice end after 0.9 s") != NULL,"%s: the end",what);
   }
+  // A call's first frame number wrong (20 where 0 belongs), the right ones after it: one call still.
+  // (Before, the wrong first number was believed, and the right ones looked gone back: a new stream)
+  {
+    uint8_t lsf[30];
+    gen_lsf(lsf,"@ALL","N0CALL",0x0005,NULL);
+    struct gen_stream t = { .preamble = true, .lsf = true, .frames = 1, .first = 20 };
+    memcpy(t.lsf_bytes,lsf,30);
+    long k = gen_stream(Symbols,&t);
+    k = stream(k,lsf,false,1,10,true,NULL,0);
+    decode(k,log,sizeof log);
+    printf("-- a wrong first number\n%s",log);
+    CHECK(count(log,"CALL_START") == 1 && count(log,"CALL_END") == 1,"a wrong first number: %d starts, %d ends",
+          count(log,"CALL_START"),count(log,"CALL_END"));
+    CHECK(strstr(log,"new stream") == NULL,"a wrong first number: a new stream logged");
+  }
   // The end bit, and the lock lost with no EoT: logged as an end
   {
     uint8_t lsf[30];
