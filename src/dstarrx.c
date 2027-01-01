@@ -1,5 +1,6 @@
 // D-STAR receiver for one carrier: the GMSK front end and the framer (see dstarrx.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (D-STAR)
 // The chain is dmrrx.c's and nxdnrx.c's (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later),
 // with D-STAR's numbers and a slicer of two levels
 #include <assert.h>
@@ -24,7 +25,8 @@
 // swings +-1200 Hz, the framer's unit, shaped by a Gaussian. A root raised cosine after the
 // discriminator (alpha 0.2, about 2.9 kHz) passes the bits and leaves out the noise above them; it
 // was the best of those tried on a live capture with noise added, when this decoder was first written
-// (the ka9q-radio digital branch's dstar_rx.cpp). The Gaussian's intersymbol interference stays: a
+// in C++ by the same author (Chris Hanson) for the digital branch of ka9q-radio
+// (contrib/digital-voice/dstar_rx.cpp, GPL-3.0-or-later). The Gaussian's intersymbol interference stays: a
 // lone bit between two of the other sign reads short of the full deviation, which the framer's slicer
 // at zero does not mind. The receive lowpass ahead of the discriminator is dmrrx.c's, at 4500 Hz.
 //

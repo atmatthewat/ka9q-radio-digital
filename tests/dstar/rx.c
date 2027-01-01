@@ -1,6 +1,6 @@
 // dstar-rx: dstarrx.c and the framer on transmissions from the generator (dstargen.c): clean, with
-// noise, carrier offset, level, inversion and symbol clock error, without a preamble, joined late, two
-// back to back, and noise alone
+// noise, carrier offset, level and symbol clock error, without a preamble, joined late, two back to
+// back, and noise alone; and inverted, which is not decoded
 //   dstar-rx            the checks (pass/fail)
 //   dstar-rx noise N    Es/N0 sweep, N transmissions a point
 // Copyright 2026, Chris Hanson
@@ -188,24 +188,22 @@ static void checks_run(void){
   CHECK(u->ends == 1 && u->end_bit_wrong == 0,"clean: ends %d, misplaced %d",u->ends,u->end_bit_wrong);
   CHECK(u->locks == 1,"clean: locks %d",u->locks);
 
-  // Carrier offsets, level, the clock off, inverted: each alone
-  struct { char const *what; double carrier,ppm,level; bool invert; } const cases[] = {
-    { "carrier +600 Hz", 600, 0, 1, false },
-    { "carrier -600 Hz", -600, 0, 1, false },
-    { "carrier +1500 Hz", 1500, 0, 1, false },
-    { "clock +200 ppm", 0, 200, 1, false },
-    { "clock -200 ppm", 0, -200, 1, false },
-    { "level 0.01", 0, 0, 0.01, false },
-    { "level 30", 0, 0, 30, false },
-    { "inverted", 0, 0, 1, true },
-    { "all: -900 Hz, +100 ppm, inverted, 0.1", -900, 100, 0.1, true },
+  // Carrier offsets, level, the clock off: each alone
+  struct { char const *what; double carrier,ppm,level; } const cases[] = {
+    { "carrier +600 Hz", 600, 0, 1 },
+    { "carrier -600 Hz", -600, 0, 1 },
+    { "carrier +1500 Hz", 1500, 0, 1 },
+    { "clock +200 ppm", 0, 200, 1 },
+    { "clock -200 ppm", 0, -200, 1 },
+    { "level 0.01", 0, 0, 0.01 },
+    { "level 30", 0, 0, 30 },
+    { "all: -900 Hz, +100 ppm, 0.1", -900, 100, 0.1 },
   };
   for(size_t c=0; c < sizeof cases / sizeof cases[0]; c++){
     t = Clean;
     t.carrier = cases[c].carrier;
     t.ppm = cases[c].ppm;
     t.level = cases[c].level;
-    t.invert = cases[c].invert;
     t.esn0_db = 25;
     t.seed = 10 + c;
     transmit(u,&t);
@@ -214,6 +212,24 @@ static void checks_run(void){
           u->extra,u->index_wrong,u->ends);
     if(cases[c].carrier != 0)
       CHECK(fabs(u->carrier - cases[c].carrier) < 50,"%s: carrier reported %+.0f Hz",cases[c].what,u->carrier);
+  }
+
+  // Inverted (the spectrum upside down, a fault in the tuning): not decoded, no header, no frame, no
+  // lock; clean and with the other faults
+  for(int c=0; c < 2; c++){
+    t = Clean;
+    t.invert = true;
+    t.esn0_db = 25;
+    if(c == 1){
+      t.carrier = -900;
+      t.ppm = 100;
+      t.level = 0.1;
+    }
+    t.seed = 20 + c;
+    transmit(u,&t);
+    CHECK(u->headers == 0 && count_ok(u) == 0 && u->extra == 0 && u->locks == 0 && u->ends == 0,
+          "inverted%s: headers %d, %d frames, %d extra, locks %d, ends %d",c ? ", -900 Hz, +100 ppm, 0.1" : "",
+          u->headers,count_ok(u),u->extra,u->locks,u->ends);
   }
 
   // Without a preamble (openSPOT and others): the header found by its sync alone

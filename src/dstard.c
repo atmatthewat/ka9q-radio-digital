@@ -2,7 +2,10 @@
 // Reads complex baseband (I/Q) RTP streams from radiod, runs one D-STAR receiver per SSRC and logs the
 // calls it decodes, one timestamped line per event, on standard output; sends their voice as RTP audio
 // streams
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (D-STAR)
+// main(), its options and decode_task() are adapted from nxdnd.c (Matthew Kaufman, KA6SQG, this
+// project, GPL-3.0-or-later)
 
 #include <assert.h>
 #include <errno.h>
@@ -412,8 +415,13 @@ static void air_text(char *out,uint8_t const *in,int n){
     out[k++] = in[i] == '"' ? '\'' : in[i] >= 0x20 && in[i] < 0x7f ? (char)in[i] : '?';
   out[k] = '\0';
 }
-static char const *shown(char const *s){
-  return s[0] != '\0' ? s : "?";
+// A field for the log: quoted, since it may hold blanks, '/' or '=' (air_text() makes any '"' a '); ?
+// unknown
+static char const *shown(char *buf,size_t size,char const *s){
+  if(s[0] == '\0')
+    return "?";
+  snprintf(buf,size,"\"%s\"",s);
+  return buf;
 }
 
 // Degrees to 5 decimals with a point, whatever the locale's
@@ -425,13 +433,14 @@ static char *degrees(char *out,size_t size,double v){
 
 // The call's identity, for the log lines
 static void call_text(struct decoder const *dp,char *out,size_t size){
-  int n = snprintf(out,size,"src=%s",shown(dp->src));
+  char a[24],b[24];
+  int n = snprintf(out,size,"src=%s",shown(a,sizeof a,dp->src));
   if(n >= 0 && (size_t)n < size && dp->suffix[0] != '\0')
-    n += snprintf(out + n,size - (size_t)n,"/%s",dp->suffix);
+    n += snprintf(out + n,size - (size_t)n," suffix=%s",shown(a,sizeof a,dp->suffix));
   if(n >= 0 && (size_t)n < size)
-    n += snprintf(out + n,size - (size_t)n," dest=%s",shown(dp->dest));
+    n += snprintf(out + n,size - (size_t)n," dst=%s",shown(a,sizeof a,dp->dest));
   if(n >= 0 && (size_t)n < size && (dp->rpt1[0] != '\0' || dp->rpt2[0] != '\0'))
-    n += snprintf(out + n,size - (size_t)n," rpt1=%s rpt2=%s",shown(dp->rpt1),shown(dp->rpt2));
+    n += snprintf(out + n,size - (size_t)n," rpt1=%s rpt2=%s",shown(a,sizeof a,dp->rpt1),shown(b,sizeof b,dp->rpt2));
   if(n >= 0 && (size_t)n < size && (dp->flags[0] | dp->flags[1] | dp->flags[2]) != 0)
     n += snprintf(out + n,size - (size_t)n," flags=%02x%02x%02x",dp->flags[0],dp->flags[1],dp->flags[2]);
   if(n >= 0 && (size_t)n < size && dp->message[0] != '\0')
@@ -446,7 +455,7 @@ static void call_text(struct decoder const *dp,char *out,size_t size){
 }
 static void set_description(struct decoder *dp){
   char d[64];
-  snprintf(d,sizeof d,"D-STAR %s",shown(dp->src));
+  snprintf(d,sizeof d,"D-STAR %s",dp->src[0] != '\0' ? dp->src : "?");
   dstar_audio_set_description(dp->audio,d);
 }
 
@@ -581,13 +590,21 @@ static void on_frame(void *arg,struct dstar_received const *r){
   dstar_audio_frame(dp->audio,&a,call_time(dp,r->time));
   // The call's length and its voice: frames taken as speech, as the audio takes them (not noise, the
   // framer's rule, as its last frames before it lets go may be; no word known wrong)
-  if(!dstar_ambe_erased(&a)){
+  bool const erased = dstar_ambe_erased(&a);
+  if(!erased){
     dp->call_last_rx = r->time;
     dp->voice_frames++;
   } else
     dp->erased++;
 
-  int const got = dstar_slow_frame(&dp->slow,r->index,r->bits + DSTAR_AMBE_BITS);
+  // An erased frame's slow data is as likely noise as its voice, and the message has no check of its
+  // own: the block it is in is dropped (the sync frame, which carries none, still starts the
+  // superframe)
+  int got = 0;
+  if(erased && r->index != 0)
+    dstar_slow_break(&dp->slow);
+  else
+    got = dstar_slow_frame(&dp->slow,r->index,r->bits + DSTAR_AMBE_BITS);
   bool changed = false;
   if(got & DSTAR_SLOW_MESSAGE){
     // As the log has it (printable already; a quote as '), to compare with the last

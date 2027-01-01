@@ -1,7 +1,9 @@
 // D-STAR receiver for one carrier: complex baseband in, what the air carries out. The GMSK front end
 // (level control, frequency correction, receive lowpass, FM discriminator, receive filter, symbol
 // timing) joined to the framer (dstarframe.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (D-STAR)
+// Adapted from nxdnrx.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _DSTARRX_H
 #define _DSTARRX_H 1
 

@@ -19,6 +19,9 @@ static void caught_audio_destroy(struct dstar_audio *a){
 #undef main
 #include "dstargen.h"
 
+#ifndef AMBE_EXPECTED
+#define AMBE_EXPECTED 1 // the back end has AMBE (tests/Makefile: mbelib and the test back end)
+#endif
 static int failures = 0,checks = 0;
 #define CHECK(c,...) do { checks++; if(!(c)){ failures++; if(failures < 40){ printf("FAIL %s:%d: ",__FILE__,__LINE__); printf(__VA_ARGS__); printf("\n"); } } } while(0)
 
@@ -73,12 +76,16 @@ static void slow_data(uint8_t (*out)[3],int first,int n,struct slow_content cons
   }
 }
 
+// The header's repeaters and first flag octet: DIRECT, simplex, unless a test sets them
+static char const *Rpt1 = "DIRECT",*Rpt2 = "DIRECT";
+static uint8_t Flag0;
+
 // A transmission; its bits appended at 'bits' from 'k', the new count returned
 static long transmission(uint8_t *bits,long k,char const *my,char const *suffix,char const *ur,bool header,int first,int n,
                          bool end,struct slow_content const *content){
   struct gen_transmission t = { .preamble = header ? 64 : 0, .header = header, .frames = n, .first = first, .end = end };
-  uint8_t const flags[3] = { 0, 0, 0 };
-  gen_header_octets(t.header_octets,flags,"DIRECT","DIRECT",ur,my,suffix);
+  uint8_t const flags[3] = { Flag0, 0, 0 };
+  gen_header_octets(t.header_octets,flags,Rpt2,Rpt1,ur,my,suffix);
   static uint8_t slow[2000][3];
   struct slow_content c = *content;
   if(c.header == (uint8_t const *)1)
@@ -120,12 +127,19 @@ static void decode(uint8_t const *bits,long nbits,char *log,size_t size){
   }
   atomic_store(&session.terminate,true); // what is queued, then the end
   free(iq);
-  FILE * const saved = stdout;
+  // dstard's log (its standard output) caught in a file: the descriptor pointed at it, as stdout
+  // can't be assigned everywhere (musl's is const)
+  fflush(stdout);
   FILE * const out = tmpfile();
-  stdout = out;
+  int const saved = dup(STDOUT_FILENO);
+  if(out == NULL || saved < 0 || dup2(fileno(out),STDOUT_FILENO) < 0){
+    perror("dstar-calls: can't catch standard output");
+    exit(1);
+  }
   decode_task(&session);
-  fflush(out);
-  stdout = saved;
+  fflush(stdout);
+  dup2(saved,STDOUT_FILENO);
+  close(saved);
   rewind(out);
   size_t const got = fread(log,1,size - 1,out);
   log[got] = '\0';
@@ -175,8 +189,16 @@ int main(void){
   static char log[16384];
   char l[400];
   struct slow_content const none = { NULL, NULL, NULL };
+  // mbelib and the test back end serve D-STAR's AMBE: without it the voice checks below would skip, and pass
+  if(AMBE_EXPECTED)
+    CHECK(p25_vocoder_name(P25_CODEC_AMBE) != NULL,"built with a back end that has AMBE, but it has none: voice checks skipped");
+  else if(p25_vocoder_name(P25_CODEC_AMBE) == NULL)
+    printf("SKIPPED: the vocoder back end has no AMBE, voice not tested\n");
   Audio_group = p25_audio_open("239.26.9.43",NULL,0,0,NULL); // ttl 0: this host only; for the voice's counts
-  CHECK(Audio_group != NULL,"the voice's group");
+  // The voice checks want a vocoder and the output group (none: no multicast here)
+  bool const voice = p25_vocoder_name(P25_CODEC_AMBE) != NULL && Audio_group != NULL;
+  if(p25_vocoder_name(P25_CODEC_AMBE) != NULL && Audio_group == NULL)
+    printf("-- can't open the output group 239.26.9.43: voice not tested\n");
 
   // A whole transmission: header, two superframes (from frame 0), the end; the header again in the
   // slow data, and a message
@@ -188,16 +210,16 @@ int main(void){
     CHECK(count(log,"CALL_START") == 1 && count(log,"CALL_END") == 1,"whole: %d starts, %d ends",count(log,"CALL_START"),
           count(log,"CALL_END"));
     line(log,"CALL_START",l,sizeof l);
-    CHECK(strcmp(l,"CALL_START src=N0CALL/TEST dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT") == 0,"whole: \"%s\"",l);
+    CHECK(strcmp(l,"CALL_START src=\"N0CALL\" suffix=\"TEST\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\"") == 0,"whole: \"%s\"",l);
     line(log,"CALL_UPDATE",l,sizeof l);
-    CHECK(strcmp(l,"CALL_UPDATE src=N0CALL/TEST dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT msg=\"Hello from N0CALL\"") == 0,
+    CHECK(strcmp(l,"CALL_UPDATE src=\"N0CALL\" suffix=\"TEST\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\" msg=\"Hello from N0CALL\"") == 0,
           "whole: \"%s\"",l);
     CHECK(count(log,"CALL_UPDATE") == 1,"whole: %d updates",count(log,"CALL_UPDATE"));
     line(log,"CALL_END",l,sizeof l);
-    CHECK(strcmp(l,"CALL_END src=N0CALL/TEST dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT msg=\"Hello from N0CALL\" end after 1.3 s, "
+    CHECK(strcmp(l,"CALL_END src=\"N0CALL\" suffix=\"TEST\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\" msg=\"Hello from N0CALL\" end after 1.3 s, "
           "1.3 s of voice") == 0,"whole: \"%s\"",l);
-    if(p25_vocoder_name(P25_CODEC_AMBE) == NULL)
-      printf("-- whole: no vocoder, voice not tested\n");
+    if(!voice)
+      printf("-- whole: no vocoder or no output group, voice not tested\n");
     else {
       CHECK(Audio_stats.spurts == 1 && Audio_stats.frames == 63 && Audio_stats.repeats == 0 && Audio_stats.muted == 0
             && Audio_stats.lost == 0,
@@ -213,9 +235,9 @@ int main(void){
     decode(bits,n,log,sizeof log);
     printf("-- late\n%s",log);
     line(log,"CALL_START",l,sizeof l);
-    CHECK(strcmp(l,"CALL_START src=? dest=?") == 0,"late: \"%s\"",l);
+    CHECK(strcmp(l,"CALL_START src=? dst=?") == 0,"late: \"%s\"",l);
     line(log,"CALL_UPDATE",l,sizeof l);
-    CHECK(strcmp(l,"CALL_UPDATE src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT") == 0,"late: \"%s\"",l);
+    CHECK(strcmp(l,"CALL_UPDATE src=\"N0CALL\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\"") == 0,"late: \"%s\"",l);
     CHECK(count(log,"CALL_UPDATE") == 1 && count(log,"CALL_END") == 1,"late: %d updates, %d ends",count(log,"CALL_UPDATE"),
           count(log,"CALL_END"));
   }
@@ -229,7 +251,7 @@ int main(void){
     decode(bits,n,log,sizeof log);
     printf("-- position\n%s",log);
     line(log,"CALL_UPDATE",l,sizeof l);
-    CHECK(strcmp(l,"CALL_UPDATE src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT lat=-45.00000 lon=-78.00000") == 0,
+    CHECK(strcmp(l,"CALL_UPDATE src=\"N0CALL\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\" lat=-45.00000 lon=-78.00000") == 0,
           "position: \"%s\"",l);
   }
   // The D-PRS packet's sender: the call's station with an SSID is the call's; another is not, and its
@@ -254,7 +276,7 @@ int main(void){
     printf("-- GPS message from %s\n%s",k == 0 ? "the caller" : "another",log);
     line(log,"CALL_END",l,sizeof l);
     if(k == 0)
-      CHECK(strcmp(l,"CALL_END src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT gpsmsg=\"hi 'there'\" end after 1.3 s, 1.3 s of voice") == 0,
+      CHECK(strcmp(l,"CALL_END src=\"N0CALL\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\" gpsmsg=\"hi 'there'\" end after 1.3 s, 1.3 s of voice") == 0,
             "GPS message: \"%s\"",l);
     else
       CHECK(strstr(l,"gpsmsg") == NULL && count(log,"CALL_UPDATE") == 0,"GPS message from another: \"%s\"",l);
@@ -275,22 +297,30 @@ int main(void){
     CHECK(strstr(l," lat=-45.00000 lon=-78.00000 ") != NULL,"the caller's position kept: \"%s\"",l);
   }
   // Joined late with no header at all: a GPS message and a D-PRS position name a sender no header
-  // confirms, and are not taken; with a '$' in the message, read whole when the header is there
-  for(int k=0; k < 2; k++){
+  // confirms, and are not taken; the same with its header, taken (so that the first's position was
+  // there whole to be refused: the lock comes at frame 21, and the 77 characters, 50 a superframe,
+  // start again in superframe 2 and end in 3); with a '$' in the message, read whole when the header
+  // is there
+  for(int k=0; k < 3; k++){
     char gps[256];
-    if(k == 0){
+    if(k < 2){
       char p[128];
       dprs(p,sizeof p,"N0CALL-9>APRS:!4500.00S/07800.00W>");
       snprintf(gps,sizeof gps,"N0CALL  ,Hi                  \r%s",p);
     } else
       snprintf(gps,sizeof gps,"N0CALL  ,cost $5             \r");
     struct slow_content const c = { NULL, NULL, gps };
-    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",k == 1,0,63,true,&c);
+    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",k > 0,0,105,true,&c);
     decode(bits,n,log,sizeof log);
-    printf("-- %s\n%s",k == 0 ? "no header, a GPS message and a position" : "a GPS message with a '$'",log);
+    char const *what = k == 0 ? "no header, a GPS message and a position" : k == 1 ? "the same with its header"
+      : "a GPS message with a '$'";
+    printf("-- %s\n%s",what,log);
     line(log,"CALL_END",l,sizeof l);
-    if(k == 0)
-      CHECK(strstr(l,"gpsmsg") == NULL && strstr(l,"lat=") == NULL,"no header: \"%s\"",l);
+    if(k == 0) // (the call decoded, and nothing of its position anywhere in the log, not for a moment)
+      CHECK(strstr(l,"CALL_END src=? dst=? ") != NULL && strstr(log,"gpsmsg") == NULL && strstr(log,"lat=") == NULL,
+            "no header: \"%s\"",l);
+    else if(k == 1)
+      CHECK(strstr(l," gpsmsg=\"Hi\" lat=-45.00000 lon=-78.00000 ") != NULL,"with its header: \"%s\"",l);
     else
       CHECK(strstr(l," gpsmsg=\"cost $5\" ") != NULL,"a '$' in the GPS message: \"%s\"",l);
   }
@@ -311,9 +341,9 @@ int main(void){
     printf("-- back to back\n%s",log);
     CHECK(count(log,"CALL_START") == 2 && count(log,"CALL_END") == 2,"back to back: %d starts, %d ends",
           count(log,"CALL_START"),count(log,"CALL_END"));
-    line(log,"CALL_END src=N0CALL",l,sizeof l);
+    line(log,"CALL_END src=\"N0CALL\"",l,sizeof l);
     CHECK(strstr(l," after 0.6 s, 0.6 s of voice") != NULL,"back to back: the first's end: \"%s\"",l);
-    CHECK(strstr(log,"CALL_START src=N1CALL dest=CQCQCQ") != NULL,"back to back: the second's start");
+    CHECK(strstr(log,"CALL_START src=\"N1CALL\" dst=\"CQCQCQ\"") != NULL,"back to back: the second's start");
   }
   // Another station's frames straight after the first's, its header and the first's end lost (the
   // frames keep their count): the slow data's header says it is another
@@ -323,9 +353,9 @@ int main(void){
     n = transmission(bits,n,"N1CALL","","CQCQCQ",false,0,63,true,&c);
     decode(bits,n,log,sizeof log);
     printf("-- new source\n%s",log);
-    CHECK(strstr(log,"CALL_END src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT new source") != NULL,"new source: the first's end");
-    line(log,"CALL_START src=N1CALL",l,sizeof l);
-    CHECK(strcmp(l,"CALL_START src=N1CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT") == 0,"new source: \"%s\"",l);
+    CHECK(strstr(log,"CALL_END src=\"N0CALL\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\" new source") != NULL,"new source: the first's end");
+    line(log,"CALL_START src=\"N1CALL\"",l,sizeof l);
+    CHECK(strcmp(l,"CALL_START src=\"N1CALL\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\"") == 0,"new source: \"%s\"",l);
     CHECK(count(log,"CALL_START") == 2 && count(log,"CALL_END") == 2,"new source: %d starts, %d ends",count(log,"CALL_START"),
           count(log,"CALL_END"));
   }
@@ -340,14 +370,14 @@ int main(void){
     n = transmission(bits,n,"N1CALL","","CQCQCQ",false,0,63,true,&second);
     decode(bits,n,log,sizeof log);
     printf("-- new source with %s\n%s",k == 0 ? "a position" : "a message",log);
-    line(log,"CALL_END src=N0CALL",l,sizeof l);
-    CHECK(strcmp(l,"CALL_END src=N0CALL dest=CQCQCQ rpt1=DIRECT rpt2=DIRECT new source after 2.1 s, 2.1 s of voice") == 0,
+    line(log,"CALL_END src=\"N0CALL\"",l,sizeof l);
+    CHECK(strcmp(l,"CALL_END src=\"N0CALL\" dst=\"CQCQCQ\" rpt1=\"DIRECT\" rpt2=\"DIRECT\" new source after 2.1 s, 2.1 s of voice") == 0,
           "new source with %s: the first's end \"%s\"",k == 0 ? "a position" : "a message",l);
-    line(log,"CALL_END src=N1CALL",l,sizeof l);
+    line(log,"CALL_END src=\"N1CALL\"",l,sizeof l);
     CHECK(strstr(l,k == 0 ? " lat=-44.00000 lon=-77.00000 end" : " msg=\"Hello from N1CALL\" end") != NULL,
           "new source with %s: the second's end \"%s\"",k == 0 ? "a position" : "a message",l);
-    CHECK(count(log,"CALL_UPDATE src=N0CALL") == 0,"new source with %s: %d updates of the first",
-          k == 0 ? "a position" : "a message",count(log,"CALL_UPDATE src=N0CALL"));
+    CHECK(count(log,"CALL_UPDATE src=\"N0CALL\"") == 0,"new source with %s: %d updates of the first",
+          k == 0 ? "a position" : "a message",count(log,"CALL_UPDATE src=\"N0CALL\""));
   }
   // An unchanged message with a quote, over five superframes: one update
   {
@@ -368,9 +398,9 @@ int main(void){
     n = transmission(bits,n,"BRAVO","","CQCQCQ",false,0,63,true,&h);
     decode(bits,n,log,sizeof log);
     printf("-- blank source\n%s",log);
-    line(log,"CALL_END src=ALPHA",l,sizeof l);
+    line(log,"CALL_END src=\"ALPHA\"",l,sizeof l);
     CHECK(strstr(l,"msg=\"FROM ALPHA\" new source") != NULL,"blank source: ALPHA's end \"%s\"",l);
-    line(log,"CALL_END src=BRAVO",l,sizeof l);
+    line(log,"CALL_END src=\"BRAVO\"",l,sizeof l);
     CHECK(l[0] != '\0' && strstr(l,"msg=") == NULL,"blank source: BRAVO's end \"%s\"",l);
     CHECK(count(log,"CALL_UPDATE src=? ") == 0 && count(log,"CALL_START") == 2,"blank source: %d starts",
           count(log,"CALL_START"));
@@ -396,8 +426,8 @@ int main(void){
   // Frames that are noise, or whose c0 is known wrong, are concealed (repeated), not read: not even
   // a silence code in them
   {
-    struct dstar_audio *au = p25_vocoder_name(P25_CODEC_AMBE) != NULL ? dstar_audio_create(Audio_group,446576) : NULL;
-    if(p25_vocoder_name(P25_CODEC_AMBE) != NULL)
+    struct dstar_audio *au = voice ? dstar_audio_create(Audio_group,446576) : NULL;
+    if(voice)
       CHECK(au != NULL,"erasures: no voice output, though there is a vocoder");
     if(au != NULL){
       struct dstar_ambe f;
@@ -422,7 +452,7 @@ int main(void){
             (unsigned long long)s.erased,(unsigned long long)s.repeats,(unsigned long long)s.muted);
       dstar_audio_destroy(au);
     } else
-      printf("-- erasures: no vocoder, not tested\n");
+      printf("-- erasures: no vocoder or no output group, not tested\n");
   }
   // Text from the air that is not a callsign's: quotes and control characters
   {
@@ -430,9 +460,43 @@ int main(void){
     decode(bits,n,log,sizeof log);
     printf("-- odd text\n%s",log);
     line(log,"CALL_START",l,sizeof l);
-    CHECK(strcmp(l,"CALL_START src=N0'C?L dest=ECHO rpt1=DIRECT rpt2=DIRECT") == 0,"odd text: \"%s\"",l);
+    CHECK(strcmp(l,"CALL_START src=\"N0'C?L\" dst=\"ECHO\" rpt1=\"DIRECT\" rpt2=\"DIRECT\"") == 0,"odd text: \"%s\"",l);
   }
-  p25_audio_close(Audio_group);
+  // A frame that is noise (three corrections in c1) inside the message's second block, its slow data
+  // wrong too: that block is dropped, so the message comes whole from the next superframe, right,
+  // and never with the wrong character
+  {
+    struct slow_content const c = { (uint8_t const *)1, "Hello from N0CALL   ", NULL };
+    long const n = transmission(bits,0,"N0CALL","","CQCQCQ",true,0,63,true,&c);
+    long const frame3 = 64 + 15 + 660 + 3 * 96; // superframe 0, frame 3: block 1's first half
+    bits[frame3 + 5] ^= 1; // air bits 5, 9 and 15 carry c1's code bits 24, 26 and 25
+    bits[frame3 + 9] ^= 1;
+    bits[frame3 + 15] ^= 1;
+    bits[frame3 + 72 + 12] ^= 1; // a bit of one of the block's characters
+    decode(bits,n,log,sizeof log);
+    printf("-- noise in the message\n%s",log);
+    CHECK(count(log,"msg=") > 0 && count(log,"msg=") == count(log,"msg=\"Hello from N0CALL\""),
+          "noise in the message: a message other than the one sent, or none");
+  }
+  // Through a repeater: RPT1 and RPT2 the repeater's callsign with its module, blanks between, the
+  // repeater flag set. Each field quoted whole, so a blank, a '/' or an '=' in one (a MY of
+  // "N0/A R=X") is no other field
+  {
+    Rpt1 = "W1ABC  B";
+    Rpt2 = "W1ABC  G";
+    Flag0 = 0x40;
+    struct slow_content const none = { NULL, NULL, NULL };
+    long const n = transmission(bits,0,"N0/A R=X","RPTR","CQCQCQ",true,0,21,true,&none);
+    Rpt1 = Rpt2 = "DIRECT";
+    Flag0 = 0;
+    decode(bits,n,log,sizeof log);
+    printf("-- repeater\n%s",log);
+    line(log,"CALL_START",l,sizeof l);
+    CHECK(strcmp(l,"CALL_START src=\"N0/A R=X\" suffix=\"RPTR\" dst=\"CQCQCQ\" rpt1=\"W1ABC  B\" rpt2=\"W1ABC  G\" flags=400000") == 0,
+          "repeater: \"%s\"",l);
+  }
+  if(Audio_group != NULL)
+    p25_audio_close(Audio_group);
   printf("%s: %d checks, %d failed\n",failures == 0 ? "passed" : "FAILED",checks,failures);
   return failures != 0;
 }

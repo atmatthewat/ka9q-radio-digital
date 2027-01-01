@@ -26,7 +26,6 @@ struct dstar_received {
   bool sync_found;                 // index 0: its sync seen (else counted on from the last)
   int sync_errors;                 // index 0 with sync_found: bits of the sync that were wrong
   uint8_t bits[DSTAR_FRAME_BITS];  // the 72 AMBE bits, then the 24 slow-data bits, as sent
-  bool inverted;                   // the signal's polarity was found inverted (bits[] are corrected)
   float level;                     // the symbols' amplitude, units of the nominal deviation
   float carrier;                   // Hz: the offset the slicer was removing (the receiver adds its own)
 };

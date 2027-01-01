@@ -1,5 +1,6 @@
 // Voice output for the D-STAR decoder (see dstaraudio.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (D-STAR)
 // The timing rules are nxdnaudio.c's (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +34,6 @@ struct dstar_audio {
   struct p25_vocoder *vocoder;
   bool active;
   int64_t next;                 // sender time the next frame is due, while active
-  uint32_t ssrc;
   struct dstar_audio_stats stats;
 };
 
@@ -43,7 +43,6 @@ struct dstar_audio *dstar_audio_create(struct p25_audio_group *group,uint32_t ss
   struct dstar_audio *a = calloc(1,sizeof *a);
   if(a == NULL)
     return NULL;
-  a->ssrc = ssrc;
   a->out = p25_audio_create(group,NULL,ssrc);
   a->vocoder = p25_vocoder_create(P25_CODEC_AMBE);
   if(a->out == NULL || a->vocoder == NULL){
@@ -130,7 +129,7 @@ void dstar_audio_poll(struct dstar_audio *a,int64_t when){
 void dstar_audio_set_description(struct dstar_audio *a,char const *description){
   if(a == NULL)
     return;
-  p25_audio_set_stream(a->out,a->ssrc,description);
+  p25_audio_set_stream(a->out,0,description); // 0: the stream's own SSRC, whatever it was given
 }
 
 void dstar_audio_set_signal(struct dstar_audio *a,double frequency,float bb_power,float n0,float low,float high){

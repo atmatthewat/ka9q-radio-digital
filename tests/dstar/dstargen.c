@@ -105,7 +105,8 @@ static void golay24(uint8_t out[24],uint8_t const data[12]){
 }
 
 // Where each air bit of an AMBE frame comes from: of c0 (0-23), c1 (24-47) and the rest (48-71). Written
-// out from OP25's table (decode_dstar()'s), turned round: air bit i carries code bit From[i]
+// out from OP25's table (boatbod/op25, gr-op25_repeater/lib/p25p2_vf.cc, decode_dstar(): GPL-3,
+// Max H. Parke KA1RBI), turned round: air bit i carries code bit From[i]
 static int const From[72] = {
   13,  1, 60, 48, 36, 24, 12,  0, 38, 26, 14,  2, 61, 49, 37, 25, 63, 51, 39, 27, 15,  3, 62, 50,
   17,  5, 64, 52, 40, 28, 16,  4, 42, 30, 18,  6, 65, 53, 41, 29, 67, 55, 43, 31, 19,  7, 66, 54,

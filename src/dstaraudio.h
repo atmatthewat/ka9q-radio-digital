@@ -1,6 +1,8 @@
 // Voice output for the D-STAR decoder: the voice frames' AMBE decoded to 8 kHz speech and sent as a
 // ka9q-radio audio stream, one stream per channel
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (D-STAR)
+// Adapted from nxdnaudio.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _DSTARAUDIO_H
 #define _DSTARAUDIO_H 1
 

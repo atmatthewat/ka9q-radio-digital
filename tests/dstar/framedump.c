@@ -37,9 +37,8 @@ static void on_frame(void *arg,struct dstar_received const *r){
   (void)arg;
   if(r->kind == DSTAR_HEADER){
     struct dstar_header const *h = &r->header;
-    printf("%8.3f s header flags %02x %02x %02x rpt2 \"%s\" rpt1 \"%s\" ur \"%s\" my \"%s/%s\" metric %.0f%s carrier %+.0f\n",
-           r->time,h->flags[0],h->flags[1],h->flags[2],h->rpt2,h->rpt1,h->ur,h->my,h->suffix,h->metric,
-           r->inverted ? " inverted" : "",r->carrier);
+    printf("%8.3f s header flags %02x %02x %02x rpt2 \"%s\" rpt1 \"%s\" ur \"%s\" my \"%s/%s\" metric %.0f carrier %+.0f\n",
+           r->time,h->flags[0],h->flags[1],h->flags[2],h->rpt2,h->rpt1,h->ur,h->my,h->suffix,h->metric,r->carrier);
     if(Vocoder != NULL)
       p25_vocoder_reset(Vocoder);
     dstar_slow_reset(&Slow);

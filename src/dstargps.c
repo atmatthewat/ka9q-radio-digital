@@ -20,7 +20,8 @@
 // NMEA: RMC with status A, or GGA with a fix quality of 1-8, its checksum required; the coordinates
 // all digits but the minutes' point, the minutes under 60, each with its own hemispheres.
 //
-// First written in C++ for the ka9q-radio digital branch (dstar_gps.h, checked on air), here in C.
+// First written in C++ by the same author (Chris Hanson) for the digital branch of ka9q-radio
+// (contrib/digital-voice/dstar_gps.h, GPL-3.0-or-later, checked on air), here in C.
 #include <ctype.h>
 #include <math.h>
 #include <string.h>

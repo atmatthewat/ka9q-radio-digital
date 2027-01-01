@@ -13,6 +13,9 @@
 #include "p25audio.h"
 #include "dstargen.h"
 
+#ifndef AMBE_EXPECTED
+#define AMBE_EXPECTED 1 // the back end has AMBE (tests/Makefile: mbelib and the test back end)
+#endif
 static int failures = 0,checks = 0;
 #define CHECK(c,...) do { checks++; if(!(c)){ failures++; if(failures < 40){ printf("FAIL %s:%d: ",__FILE__,__LINE__); printf(__VA_ARGS__); printf("\n"); } } } while(0)
 
@@ -363,6 +366,11 @@ static void thread_tests(void){
 }
 
 int main(void){
+  // mbelib and the test back end serve D-STAR's AMBE: without it the voice checks below would skip, and pass
+  if(AMBE_EXPECTED)
+    CHECK(p25_vocoder_name(P25_CODEC_AMBE) != NULL,"built with a back end that has AMBE, but it has none: voice checks skipped");
+  else if(p25_vocoder_name(P25_CODEC_AMBE) == NULL)
+    printf("SKIPPED: the vocoder back end has no AMBE, voice not tested\n");
   header_tests();
   thread_tests();
   ambe_tests();

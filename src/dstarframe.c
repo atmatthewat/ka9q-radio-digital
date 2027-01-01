@@ -45,8 +45,10 @@
 // (0.42 s) after the signal went. Any frame 0 whose sync isn't within Sync_window is looked for so
 // too, as a slip's frames need not look like noise (silence's repeated frames, misaligned, may
 // not). And the end pattern (up to End_errors wrong where a frame should
-// start, exact anywhere else) ends it. Either polarity is accepted: a header or a sync found inverted
-// says the signal is inverted, and from then the bits are taken so.
+// start, exact anywhere else) ends it. Only the normal polarity, a rise in frequency a 1, is taken:
+// an inverted signal reached us with its spectrum upside down, a fault in the tuning to be fixed
+// there, and is not decoded. (Recordings of a DM32UV and an IC-705, from a radiod channel the other
+// decoders read right, all lock in this sense.)
 
 #include <assert.h>
 #include <math.h>
@@ -83,16 +85,13 @@ struct dstar_framer {
   uint64_t reg;                 // the last 64 hard bits, the newest in bit 0
   uint8_t ring[Ring];           // hard bits by count
   double last_time;
-  // Headers after header syncs: their last bit's count (0: none) and polarity
+  // Headers after header syncs: their last bit's count (0: none)
   float soft[Soft_ring];        // the slicer's soft values by count
   uint64_t candidate_end[Candidates];
-  bool candidate_invert[Candidates];
   // Hunting: a frame sync seen, the next due at pending_at
   uint64_t pending_at;
-  bool pending_invert;
   // Locked
   bool locked;
-  bool invert;
   uint64_t number;              // frames delivered in this lock
   int index;                    // the next frame's place in the superframe
   uint64_t next_frame;          // count at the next frame's last bit (index != 0)
@@ -100,9 +99,9 @@ struct dstar_framer {
   int missed;
   int noisy;                    // frames in a row that looked like noise
   bool hunting;                 // since Max_noisy of them: no frame delivered until the next frame 0's sync
-  uint32_t fs,fs_inv;
-  uint64_t end,end_inv;
-  uint16_t hs,hs_inv;
+  uint32_t fs;
+  uint64_t end;
+  uint16_t hs;
   struct dstar_framer_counters counters;
 };
 
@@ -122,11 +121,8 @@ struct dstar_framer *create_dstar_framer(dstar_frame_handler frame,dstar_lock_ha
   f->arg = arg;
   f->amp = 1;
   f->fs = (uint32_t)pattern(Dstar_frame_sync,DSTAR_FRAME_SYNC_BITS);
-  f->fs_inv = ~f->fs & 0xffffff;
   f->end = pattern(Dstar_end,DSTAR_END_BITS);
-  f->end_inv = ~f->end & 0xffffffffffffULL;
   f->hs = (uint16_t)pattern(Dstar_header_sync,DSTAR_HEADER_SYNC_BITS);
-  f->hs_inv = (uint16_t)(~f->hs & 0x7fff);
   return f;
 }
 void delete_dstar_framer(struct dstar_framer *f){
@@ -175,8 +171,7 @@ static bool deliver(struct dstar_framer *f,uint64_t at,int index,bool sync_found
   r.sync_found = sync_found;
   r.sync_errors = sync_errors;
   for(int i=0; i < DSTAR_FRAME_BITS; i++)
-    r.bits[i] = (uint8_t)(f->ring[(at - DSTAR_FRAME_BITS + (uint64_t)i) % Ring] ^ (f->invert ? 1 : 0));
-  r.inverted = f->invert;
+    r.bits[i] = f->ring[(at - DSTAR_FRAME_BITS + (uint64_t)i) % Ring];
   r.level = f->amp;
   r.carrier = f->dc;
   struct dstar_ambe a;
@@ -201,8 +196,7 @@ static bool deliver(struct dstar_framer *f,uint64_t at,int index,bool sync_found
 }
 
 // Locked, by a header or a second frame sync
-static void lock_at(struct dstar_framer *f,bool invert){
-  f->invert = invert;
+static void lock_at(struct dstar_framer *f){
   f->number = 0;
   f->missed = 0;
   f->noisy = 0;
@@ -221,7 +215,7 @@ static int sync_errors_at(struct dstar_framer const *f,uint64_t at){
   uint32_t r = 0;
   for(int i=DSTAR_FRAME_SYNC_BITS; i > 0; i--)
     r = r << 1 | f->ring[(at - (uint64_t)i) % Ring];
-  return popcount64(r ^ (f->invert ? f->fs_inv : f->fs));
+  return popcount64(r ^ f->fs);
 }
 
 // The best place for frame 0's sync within 'window' bits of where it is due: its errors, the place in
@@ -246,7 +240,6 @@ static void end_transmission(struct dstar_framer *f){
   memset(&r,0,sizeof r);
   r.kind = DSTAR_END;
   r.time = f->last_time;
-  r.inverted = f->invert;
   r.level = f->amp;
   r.carrier = f->dc;
   if(f->frame != NULL)
@@ -286,10 +279,8 @@ void dstar_framer_symbol(struct dstar_framer *f,float x,double time){
       continue;
     f->candidate_end[c] = 0;
     float in[DSTAR_HEADER_BITS];
-    for(int i=0; i < DSTAR_HEADER_BITS; i++){
-      float const x = f->soft[(now - DSTAR_HEADER_BITS + (uint64_t)i) % Soft_ring];
-      in[i] = f->candidate_invert[c] ? -x : x;
-    }
+    for(int i=0; i < DSTAR_HEADER_BITS; i++)
+      in[i] = f->soft[(now - DSTAR_HEADER_BITS + (uint64_t)i) % Soft_ring];
     struct dstar_received r;
     memset(&r,0,sizeof r);
     if(!dstar_header_decode(&r.header,in) || r.header.metric > Header_metric){
@@ -299,11 +290,10 @@ void dstar_framer_symbol(struct dstar_framer *f,float x,double time){
     f->counters.headers++;
     r.kind = DSTAR_HEADER;
     r.time = time;
-    r.inverted = f->candidate_invert[c];
     r.level = f->amp;
     r.carrier = f->dc;
     drop_candidates(f);
-    lock_at(f,r.inverted);
+    lock_at(f);
     if(f->frame != NULL)
       f->frame(f->arg,&r);
     // The first voice frame (frame 0) follows
@@ -315,12 +305,10 @@ void dstar_framer_symbol(struct dstar_framer *f,float x,double time){
   // A header sync starts a header, if there is room for another; locked too, as a transmission may
   // follow one whose end was lost
   uint16_t const r15 = (uint16_t)(f->reg & 0x7fff);
-  int const e_hs = popcount64(r15 ^ f->hs),e_inv = popcount64(r15 ^ f->hs_inv);
-  if(e_hs <= Header_sync_errors || e_inv <= Header_sync_errors){
+  if(popcount64(r15 ^ f->hs) <= Header_sync_errors){
     for(int c=0; c < Candidates; c++){
       if(f->candidate_end[c] == 0){
         f->candidate_end[c] = now + DSTAR_HEADER_BITS;
-        f->candidate_invert[c] = e_inv < e_hs;
         break;
       }
     }
@@ -329,7 +317,7 @@ void dstar_framer_symbol(struct dstar_framer *f,float x,double time){
   if(f->locked){
     // The end: exact anywhere, or nearly where a frame would start
     uint64_t const r48 = f->reg & 0xffffffffffffULL;
-    uint64_t const end = f->invert ? f->end_inv : f->end;
+    uint64_t const end = f->end;
     uint64_t const frame_start = f->index == 0 ? f->sync_due - DSTAR_FRAME_BITS : f->next_frame - DSTAR_FRAME_BITS;
     if(r48 == end || (now == frame_start + DSTAR_END_BITS && popcount64(r48 ^ end) <= End_errors)){
       end_transmission(f);
@@ -400,10 +388,10 @@ void dstar_framer_symbol(struct dstar_framer *f,float x,double time){
   uint32_t const r24 = (uint32_t)(f->reg & 0xffffff);
   if(f->pending_at != 0){
     if(now >= f->pending_at - Sync_window && now <= f->pending_at + Sync_window
-       && popcount64(r24 ^ (f->pending_invert ? f->fs_inv : f->fs)) <= Sync_errors){
+       && popcount64(r24 ^ f->fs) <= Sync_errors){
       f->counters.syncs++;
-      lock_at(f,f->pending_invert);
-      deliver(f,now,0,true,popcount64(r24 ^ (f->invert ? f->fs_inv : f->fs)));
+      lock_at(f);
+      deliver(f,now,0,true,popcount64(r24 ^ f->fs));
       f->index = 1;
       f->next_frame = now + DSTAR_FRAME_BITS;
       return;
@@ -411,9 +399,8 @@ void dstar_framer_symbol(struct dstar_framer *f,float x,double time){
     if(now > f->pending_at + Sync_window)
       f->pending_at = 0;
   }
-  if(f->pending_at == 0 && (r24 == f->fs || r24 == f->fs_inv)){
+  if(f->pending_at == 0 && r24 == f->fs){
     f->counters.syncs++;
     f->pending_at = now + Superframe_bits;
-    f->pending_invert = r24 != f->fs;
   }
 }

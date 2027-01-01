@@ -51,6 +51,10 @@ VOCODER_TESTS := seam
 # from the decoder (dstargen.c), positions, and dstard's calls. dstar-framedump (not run here) reads
 # a recording
 DSTAR_TESTS := fec rx calls gps
+# Their voice checks are skipped when the back end has no AMBE. mbelib and the test back end have it,
+# so with them it must be there (the build's VOCODER, not the back end's answer, which is what they
+# test); another back end may leave D-STAR out (vocoder.h)
+$(BIN)/dstar-%: override CPPFLAGS += -DAMBE_EXPECTED=$(if $(filter mbelib %vocoder_pattern.c,$(VOCODER)),1,0)
 
 TESTS := $(addprefix p25-,$(P25_TESTS)) $(addprefix dmr-,$(DMR_TESTS)) $(addprefix nxdn-,$(NXDN_TESTS)) $(addprefix ysf-,$(YSF_TESTS)) \
 	$(addprefix vocoder-,$(VOCODER_TESTS)) $(addprefix chanctl-,$(CHANCTL_TESTS)) $(addprefix dstar-,$(DSTAR_TESTS))

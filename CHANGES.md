@@ -12,7 +12,7 @@ version 1.0 these may change from one version to the next.
   of either a **CALL_UPDATE**; its speech streams are those of the other
   decoders, described `YSF` and the call's source.
 - *dstard* (new): D-STAR voice. Its log lines are **CALL_START**, **CALL_UPDATE** and **CALL_END** with the
-  header's callsigns (**src**, with its suffix after a `/`; **dest**; **rpt1** and **rpt2**), its **flags** when
+  header's callsigns, quoted (**src**, its **suffix**, **dst**, **rpt1** and **rpt2**), its **flags** when
   any is set, and from the slow data the text message (**msg**), an Icom radio's GPS message (**gpsmsg**) and the
   position (**lat**, **lon**; a D-PRS position whose sender is not the caller is dropped); its speech
   streams are those of the other decoders, described `D-STAR` and the call's source.
