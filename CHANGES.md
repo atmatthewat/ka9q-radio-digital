@@ -6,6 +6,19 @@ version 1.0 these may change from one version to the next.
 
 ## Not yet released
 
+- *ysfd* (new): Yaesu System Fusion. Its log lines are **CALL_START**, **CALL_UPDATE** and **CALL_END** with
+  the callsigns (**src**, **dst**, **down**, **up**) and the radio's ID (**radio**), each quoted (they may
+  hold a blank), its position if it sends one (**lat**, **lon**), the DG-ID (**dgid**) and the mode, a change
+  of either a **CALL_UPDATE**; its speech streams are those of the other
+  decoders, described `YSF` and the call's source.
+- *dstard* (new): D-STAR voice. Its log lines are **CALL_START**, **CALL_UPDATE** and **CALL_END** with the
+  header's callsigns, quoted (**src**, its **suffix**, **dst**, **rpt1** and **rpt2**), its **flags** when
+  any is set, and from the slow data the text message (**msg**), an Icom radio's GPS message (**gpsmsg**) and the
+  position (**lat**, **lon**; a D-PRS position whose sender is not the caller is dropped); its speech
+  streams are those of the other decoders, described `D-STAR` and the call's source.
+- `vocoder.h` has a third codec, **VOCODER_AMBE**: D-STAR's AMBE, 48 information bits a frame, which the
+  mbelib back end decodes. A back end of your own that lacks it says so as for any codec it lacks: NULL from
+  `vocoder_name()` and `vocoder_create()`. Nothing else in the seam changes.
 - *dmrd* no longer misses a repeater's short transmissions after another carrier has been heard on the frequency
   some hundreds of Hz away.
 - *dmrd* no longer counts silence (samples of zero) as voice, or keeps a transmission open on it.
