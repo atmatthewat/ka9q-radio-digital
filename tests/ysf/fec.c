@@ -202,6 +202,15 @@ int main(void){
       CHECK(a.errors == 27 && a.errors_u0 == 12,"DN voice block %d: errors %d u0 %d, expected 27 and 12",b,a.errors,a.errors_u0);
     }
   }
+  // The count of triples not unanimous, on the vocoder's scale (more than 3 repeats an AMBE+2 frame):
+  // up to 6 triples plays the frame, 7 repeats it; 27 is 16. Counted as it was, 4 triples, about one
+  // DN frame in five at 3 % bit errors, repeated the frame
+  {
+    int const want[] = { 0, 1, 1, 2, 2, 3, 3, 4 };
+    for(int t=0; t < 8; t++)
+      CHECK(ysf_dn_golay_scale(t) == want[t],"ysf_dn_golay_scale(%d) %d, expected %d",t,ysf_dn_golay_scale(t),want[t]);
+    CHECK(ysf_dn_golay_scale(27) == 16,"ysf_dn_golay_scale(27) %d, expected 16",ysf_dn_golay_scale(27));
+  }
   // ysffec's own encoders agree with the generator
   {
     struct gen_frame f;
@@ -285,7 +294,8 @@ int main(void){
     in[11] = 27;
     resum(in); // (the sum right: what is tested is the field)
     CHECK(!ysf_dn_position(&p,in),"longitude byte 27 accepted");
-    // Degrees and minutes are never sent under 10 (Codex: 1c 1c 1c was -45, -0)
+    // Degrees and minutes are never sent under 10 as they are: 1c 1c 1c (0 degrees, 0 minutes, 0
+    // hundredths, without Mic-E's offsets) was once taken as a longitude of -0
     memcpy(in,dm32,YSF_GPS_OCTETS);
     in[11] = in[12] = in[13] = 0x1c;
     resum(in); // (the sum right: what is tested is the field)
@@ -371,7 +381,7 @@ int main(void){
       resum(in);
       CHECK(!ysf_dn_position(&p,in),"FTX-1 minutes 60 accepted");
       memcpy(in,ftx1[0],YSF_GPS_OCTETS);
-      in[2] = 0x61; // (Codex: its form in a message not said to be a position)
+      in[2] = 0x61; // the FTX-1's form, in a message (22 61) that doesn't say it is a position
       resum(in);
       CHECK(!ysf_dn_position(&p,in),"FTX-1 form in a 22 61 message accepted");
       // Its message without a position: none

@@ -2,7 +2,9 @@
 // frequency correction, receive lowpass, FM discriminator, receive filter) joined to the framer
 // (ysfframe.h), which reads each frame's timing, level and carrier from its own symbols. The
 // receiver of nxdnrx.c at YSF's one rate; ysfrx.c has what differs
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
+// Adapted from nxdnrx.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _YSFRX_H
 #define _YSFRX_H 1
 
@@ -16,7 +18,7 @@ enum {
   YSF_RX_SAMPRATE = 19200,      // four samples a symbol
   YSF_SYMBOL_RATE = 4800,
 };
-#define YSF_OUTER_DEVIATION 2400.0f // Hz, the outer symbols'
+#define YSF_OUTER_DEVIATION 2700.0f // Hz, the outer symbols' (the spec's Table 3-1; a DM32UV reads 2670)
 #define YSF_RX_AFC_HOLD_SECONDS 30.0 // the frequency estimate held after the frame lock is lost
 
 struct ysf_rx_config {

@@ -25,6 +25,10 @@ struct run {
   float carrier[Frames],deviation[Frames];
 };
 
+// For ysf-rx noise: DN voice frames by their count of triples not unanimous (ysf_ambe.errors), how
+// many of them had a wrong bit among the 27 the triples carry, and among all 49
+static long Dn_frames[28],Dn_protected_wrong[28],Dn_wrong[28];
+
 static void on_frame(void *arg,struct ysf_received const *r){
   struct run *u = arg;
   // the frame's first symbol on the air: the sync word's first symbol's centre
@@ -67,6 +71,9 @@ static void on_frame(void *arg,struct ysf_received const *r){
     struct ysf_ambe a;
     ysf_dn_voice(&a,r->bits,b);
     good += memcmp(a.bits,f->dn[b],49) == 0;
+    Dn_frames[a.errors]++;
+    Dn_protected_wrong[a.errors] += memcmp(a.bits,f->dn[b],27) != 0;
+    Dn_wrong[a.errors] += memcmp(a.bits,f->dn[b],49) != 0;
   }
   u->voice_ok[i] = good;
 }
@@ -143,7 +150,7 @@ static int sum(int const *v){
 static struct gen_mod_config base(void){
   struct gen_mod_config c = {
     .samprate = YSF_RX_SAMPRATE,
-    .deviation = 2400,
+    .deviation = 2700,
     .start = 0.3,
     .tail = 0.6,
     .esn0_db = 300,
@@ -159,13 +166,16 @@ static void checks_run(void){
     char const *name;
     double carrier,ppm,deviation,esn0;
   } const cases[] = {
-    { "clean", 0, 0, 2400, 300 },
-    { "carrier +1500 Hz", 1500, 0, 2400, 300 },
-    { "carrier -1500 Hz", -1500, 0, 2400, 300 },
-    { "clock +100 ppm", 0, 100, 2400, 300 },
-    { "clock -100 ppm", 0, -100, 2400, 300 },
+    { "clean", 0, 0, 2700, 300 },
+    { "carrier +1500 Hz", 1500, 0, 2700, 300 },
+    { "carrier -1500 Hz", -1500, 0, 2700, 300 },
+    { "clock +100 ppm", 0, 100, 2700, 300 },
+    { "clock -100 ppm", 0, -100, 2700, 300 },
     { "deviation 1800 Hz", 0, 0, 1800, 300 },
     { "deviation 3000 Hz", 0, 0, 3000, 300 },
+    { "deviation 1350 Hz (narrow)", 0, 0, 1350, 300 },
+    { "deviation 1100 Hz", 0, 0, 1100, 300 },
+    { "narrow, 18 dB", 0, 0, 1350, 18 },
     { "12 dB, +500 Hz, 30 ppm", 500, 30, 2600, 12 },
   };
   for(size_t k=0; k < sizeof cases / sizeof cases[0]; k++){
@@ -273,6 +283,9 @@ static void noise_sweep(int n){
     struct gen_mod_config c = base();
     c.esn0_db = db;
     int fich = 0, data = 0, voice = 0;
+    memset(Dn_frames,0,sizeof Dn_frames);
+    memset(Dn_protected_wrong,0,sizeof Dn_protected_wrong);
+    memset(Dn_wrong,0,sizeof Dn_wrong);
     for(int t=0; t < n; t++){
       c.seed = 300 + (uint64_t)t;
       run(&u,&c,3000 + (uint64_t)t);
@@ -282,6 +295,26 @@ static void noise_sweep(int n){
     }
     printf("%4.1f dB: FICH %.3f data %.3f voice frames %.3f\n",db,(double)fich / (n * Frames),(double)data / (n * Frames),
            (double)voice / (n * 5 * (Frames - 2)));
+    // A threshold on the count: the share of DN frames above it (which the vocoder would repeat), and
+    // the share of those below it with a wrong bit among the 27 / the 49 (which it would play)
+    long total = 0;
+    for(int e=0; e < 28; e++)
+      total += Dn_frames[e];
+    printf("  DN frames %ld; count > t: repeated, and of the rest wrong in the 27 / the 49\n",total);
+    for(int t=1; t <= 9; t++){
+      long above = 0, pw = 0, aw = 0, below = 0;
+      for(int e=0; e < 28; e++){
+        if(e > t)
+          above += Dn_frames[e];
+        else {
+          below += Dn_frames[e];
+          pw += Dn_protected_wrong[e];
+          aw += Dn_wrong[e];
+        }
+      }
+      printf("  t %d: repeated %.4f, played wrong %.4f / %.4f\n",t,total ? (double)above / total : 0.0,
+             below ? (double)pw / below : 0.0,below ? (double)aw / below : 0.0);
+    }
   }
 }
 

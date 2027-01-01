@@ -1,5 +1,6 @@
 // YSF framer (see ysfframe.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
 // The framer is nxdnframe.c's (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later) with YSF's
 // frame, sync word and FICH in place of NXDN's
 #include <assert.h>
@@ -43,7 +44,9 @@ enum {
   Frame_samples = YSF_FRAME_SYMBOLS * YSF_SAMPLES_PER_SYMBOL,
   Sync_span = (YSF_SYNC_SYMBOLS - 1) * YSF_SAMPLES_PER_SYMBOL,
 };
-static float const Min_level = 0.5f;      // levels a sync word is believed at, relative to nominal
+// Levels a sync word is believed at, relative to nominal: down to a third, for a radio set to narrow
+// deviation (half of nominal) and a little under that
+static float const Min_level = 0.33f;
 static float const Max_level = 1.5f;
 static double const Slope_span = 0.5;     // samples each side, for the slope in the timing fit
 static double const Timing_gain = 0.3;

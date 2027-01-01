@@ -1,6 +1,8 @@
 // Voice output for the YSF decoder: DN (V/D mode 2) AMBE+2 frames and Voice FR (VW) IMBE frames,
 // decoded to 8 kHz speech and sent as a ka9q-radio audio stream, one stream per channel
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
+// Adapted from nxdnaudio.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _YSFAUDIO_H
 #define _YSFAUDIO_H 1
 

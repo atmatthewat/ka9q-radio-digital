@@ -1,5 +1,6 @@
 // YSF receiver for one carrier: the C4FM front end and the framer (see ysfrx.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
 // The chain and its frequency loop are nxdnrx.c's (Matthew Kaufman, KA6SQG, this project,
 // GPL-3.0-or-later), at YSF's rate and with its receive filter
 #include <assert.h>
@@ -24,10 +25,10 @@
 // second: 4500 Hz, rolloff 0.4. Swept with noise (ysf-rx noise), 4000 to 5500 Hz differ by a few
 // per cent of frames at 6 to 8 dB Es/N0, 4000 the best and 5500 the worst, and not at all from 10 dB up.
 //
-// Units. The outer symbols are taken to deviate 2400 Hz, so an inner one's 800 Hz is the framer's
-// unit. A generated signal reads about 4 % low (the receive lowpass trims the widest swings, as in
-// nxdnrx.c); a handheld's reads 2670 Hz. The framer fits each frame's level, half to one and a half
-// times this, so it costs nothing in decoding.
+// Units. The outer symbols are taken to deviate 2700 Hz (the spec's Table 3-1), so an inner one's
+// 900 Hz is the framer's unit. A generated signal reads about 4 % low (the receive lowpass trims the
+// widest swings, as in nxdnrx.c); a DM32UV's reads 2670 Hz. The framer fits each frame's level, a
+// third to one and a half times this (narrow deviation is half), so it costs nothing in decoding.
 //
 // The frequency loop and the lock, as nxdnrx.c: a 10 Hz corner without a frame lock, 1 Hz in one
 // until the framer reports the carrier a frame was read at; from then the correction moves by the

@@ -27,8 +27,9 @@ enum {
 // The frame sync word D471C9634D as symbol levels (dibit 01 is +3, 00 +1, 10 -1, 11 -3)
 extern int8_t const Ysf_frame_sync[YSF_SYNC_SYMBOLS];
 
-// The whitening sequence the data and voice channels are XORed with: the PN9 sequence of
-// x^9 + x^5 + 1 from the register 1 1100 1001, its low bit first. Fills out[0..159] with 0s and 1s
+// The whitening sequence the data and voice channels are XORed with: the spec's PN(9,5) from the
+// register 1 1100 1001, its low bit first, run as s(k+9) = s(k+4) xor s(k) (x^9 + x^4 + 1). Fills
+// out[0..159] with 0s and 1s
 void ysf_whitening(uint8_t out[YSF_WHITENING_BITS]);
 
 // A frame's soft bits: two per symbol, the dibit's first (sign: 1 for -1 and -3) and second
@@ -46,13 +47,16 @@ int ysf_viterbi(uint8_t *out,float const *soft,int columns);
 // the first bit high
 void ysf_conv_encode(uint8_t *dibits,uint8_t const *in,int columns);
 
-// The FICH, 32 bits, MSB first: FI 2 CS 2 CM 2 BN 2 | BT 2 FN 3 FT 3 | - DEV MR 3 VoIP DT 2 | SQL SC 7
+// The FICH, 32 bits, MSB first: FI 2 CS 2 CM 2 BN 2 | BT 2 FN 3 FT 3 | - - MR 3 VoIP DT 2 | SQL SC 7
+// (the spec's Figure 4-9 and Table 4-1; SC is the squelch code, which radios now call the DG-ID. Bits
+// 15 and 14 are reserved in revision 1.01; other decoders read 14 as narrow deviation. It is not used:
+// the framer reads each frame's level)
 enum ysf_fi { YSF_FI_HEADER = 0, YSF_FI_COMMUNICATION = 1, YSF_FI_TERMINATOR = 2, YSF_FI_TEST = 3 };
 enum ysf_dt { YSF_DT_VD1 = 0, YSF_DT_DATA_FR = 1, YSF_DT_VD2 = 2, YSF_DT_VOICE_FR = 3 };
 struct ysf_fich {
   uint32_t value;
   bool valid;               // its CRC passed
-  int errors;               // bits the Viterbi decoder and the Golay code corrected
+  int errors;               // bits the Viterbi decoder corrected (not the Golay code's)
 };
 static inline int ysf_fich_fi(uint32_t f){ return (f >> 30) & 3; }
 static inline int ysf_fich_cs(uint32_t f){ return (f >> 28) & 3; }
@@ -61,7 +65,6 @@ static inline int ysf_fich_bn(uint32_t f){ return (f >> 24) & 3; }
 static inline int ysf_fich_bt(uint32_t f){ return (f >> 22) & 3; }
 static inline int ysf_fich_fn(uint32_t f){ return (f >> 19) & 7; }  // frame in the superframe, 0 first
 static inline int ysf_fich_ft(uint32_t f){ return (f >> 16) & 7; }  // the superframe's last
-static inline bool ysf_fich_dev(uint32_t f){ return (f >> 14) & 1; }
 static inline int ysf_fich_mr(uint32_t f){ return (f >> 11) & 7; }
 static inline bool ysf_fich_voip(uint32_t f){ return (f >> 10) & 1; }
 static inline int ysf_fich_dt(uint32_t f){ return (f >> 8) & 3; }
@@ -100,6 +103,9 @@ struct ysf_ambe {
   int errors_u0;
   int errors;
 };
+// The count of triples not unanimous (errors, errors_u0) as the vocoder's AMBE+2 rule counts Golay
+// corrections (see ysffec.c)
+int ysf_dn_golay_scale(int triples);
 void ysf_dn_voice(struct ysf_ambe *a,uint8_t const frame_bits[2 * YSF_FRAME_SYMBOLS],int block);
 void ysf_dn_voice_encode(uint8_t frame_bits[2 * YSF_FRAME_SYMBOLS],int block,uint8_t const bits[YSF_AMBE_BITS]);
 // Voice FR's in block 'block': all 72 symbols, 144 bits, as P25 Phase 1 sends an IMBE frame

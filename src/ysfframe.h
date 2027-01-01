@@ -1,7 +1,9 @@
 // YSF frames: the framer, which finds frames in the receiver's matched-filtered frequency and
 // reads each one's timing, level and carrier from its own symbols, and checks its FICH. The
 // framer of nxdnframe.c, for YSF's 480-symbol frames. ysfframe.c has the theory
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
+// Adapted from nxdnframe.h (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #ifndef _YSFFRAME_H
 #define _YSFFRAME_H 1
 

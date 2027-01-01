@@ -2,7 +2,10 @@
 // Reads complex baseband (I/Q) RTP streams from radiod, runs one YSF receiver per SSRC and logs the
 // calls it decodes, one timestamped line per event, on standard output; sends their voice (DN and VW)
 // as RTP audio streams
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
+// main(), its options and decode_task() are adapted from nxdnd.c (Matthew Kaufman, KA6SQG, this
+// project, GPL-3.0-or-later)
 
 #include <assert.h>
 #include <errno.h>
@@ -58,7 +61,7 @@
 // are never another's; and a terminator's callsigns are not taken by a call that has a radio ID but
 // no source, which could be another's. CALL_START is logged
 // at a call's first frame with what is known then, CALL_UPDATE when a callsign, the radio's ID,
-// its position or the DG-ID is first learned or changes, and
+// its position, the DG-ID or the mode is first learned or changes, and
 // CALL_END with how long the call lasted and how much of it was voice. A field of text from the air
 // with a character outside letters, digits, space and a few marks is not taken (garbage passes the
 // data channel's CRC now and then); a destination of five '*' then anything is ten '*'.
@@ -314,8 +317,10 @@ static void load_config(char const *file){
       fprintf(stderr,"%s [%s]: no freq: skipped\n",file,name);
   }
   Channels = chanfile_load(file,table,Forms); // NULL if it asks for none
-  if(Channels == NULL)
-    fprintf(stderr,"%s: no \"radio =\": it asks radiod for nothing\n",file);
+  if(Channels == NULL){
+    fprintf(stderr,"%s: no \"radio =\" says which radiod to ask for its channels\n",file);
+    exit(EX_CONFIG);
+  }
   iniparser_freedict(table);
 }
 
@@ -439,8 +444,12 @@ static bool field_text(char *out,uint8_t const *in,int n){
   out[end] = '\0';
   return true;
 }
-static char const *shown(char const *s){
-  return s[0] != '\0' ? s : "?";
+// A field for the log: quoted, since it may hold a blank; ? unknown
+static char const *shown(char *buf,size_t size,char const *s){
+  if(s[0] == '\0')
+    return "?";
+  snprintf(buf,size,"\"%s\"",s);
+  return buf;
 }
 static char const *mode_name(int dt){
   static char const *names[] = { "V/D1", "data-FR", "DN", "VW" };
@@ -449,11 +458,12 @@ static char const *mode_name(int dt){
 
 // The call's identity, for the log lines
 static void call_text(struct decoder const *dp,char *out,size_t size){
-  int n = snprintf(out,size,"src=%s dest=%s",shown(dp->src),shown(dp->dest));
+  char a[CALLSIGN + 3],b[CALLSIGN + 3];
+  int n = snprintf(out,size,"src=%s dst=%s",shown(a,sizeof a,dp->src),shown(b,sizeof b,dp->dest));
   if(n >= 0 && (size_t)n < size && (dp->down[0] != '\0' || dp->up[0] != '\0'))
-    n += snprintf(out + n,size - (size_t)n," down=%s up=%s",shown(dp->down),shown(dp->up));
+    n += snprintf(out + n,size - (size_t)n," down=%s up=%s",shown(a,sizeof a,dp->down),shown(b,sizeof b,dp->up));
   if(n >= 0 && (size_t)n < size && dp->radio[0] != '\0')
-    n += snprintf(out + n,size - (size_t)n," radio=%s",dp->radio);
+    n += snprintf(out + n,size - (size_t)n," radio=%s",shown(a,sizeof a,dp->radio));
   if(n >= 0 && (size_t)n < size && dp->have_position)
     n += snprintf(out + n,size - (size_t)n," lat=%.5f lon=%.5f",dp->position.latitude,dp->position.longitude);
   if(n >= 0 && (size_t)n < size)
@@ -461,7 +471,7 @@ static void call_text(struct decoder const *dp,char *out,size_t size){
 }
 static void set_description(struct decoder *dp){
   char d[64];
-  snprintf(d,sizeof d,"YSF %s",shown(dp->src));
+  snprintf(d,sizeof d,"YSF %s",dp->src[0] != '\0' ? dp->src : "?");
   ysf_audio_set_description(dp->audio,d);
 }
 
@@ -671,8 +681,13 @@ static void on_frame(void *arg,struct ysf_received const *r){
       changed = !fresh && dp->dgid != ysf_fich_sc(f);
       dp->dgid = ysf_fich_sc(f);
     }
+    // the mode changing within a call (DN to VW with no new header, say); a withheld terminator's
+    // could be another station's, and is not taken
+    if(!withheld){
+      changed |= !fresh && dp->dt != ysf_fich_dt(f);
+      dp->dt = ysf_fich_dt(f);
+    }
     dp->fi = fi;
-    dp->dt = ysf_fich_dt(f);
     dp->fn = fn;
     dp->ft = ysf_fich_ft(f);
     dp->fich_number = r->number;

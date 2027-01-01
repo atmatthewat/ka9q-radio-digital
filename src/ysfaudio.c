@@ -1,5 +1,6 @@
 // Voice output for the YSF decoder (see ysfaudio.h)
-// Copyright 2026, Chris Hanson
+// Copyright 2026, Matthew Kaufman, KA6SQG
+// Copyright 2026, Chris Hanson (YSF)
 // The timing rules are nxdnaudio.c's (Matthew Kaufman, KA6SQG, this project, GPL-3.0-or-later)
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +38,6 @@ struct ysf_audio {
   bool active;
   bool full_rate;               // the transmission's rate, while active
   int64_t next;                 // sender time the next frame is due, while active
-  uint32_t ssrc;
   struct ysf_audio_stats stats;
 };
 
@@ -47,7 +47,6 @@ struct ysf_audio *ysf_audio_create(struct p25_audio_group *group,uint32_t ssrc){
   struct ysf_audio *a = calloc(1,sizeof *a);
   if(a == NULL)
     return NULL;
-  a->ssrc = ssrc;
   a->out = p25_audio_create(group,NULL,ssrc);
   a->half = p25_vocoder_create(P25_CODEC_AMBE2);
   if(a->out == NULL || a->half == NULL){
@@ -135,7 +134,7 @@ static void placed(struct ysf_audio *a,int64_t when){
 void ysf_audio_dn(struct ysf_audio *a,struct ysf_ambe const *frame,int64_t when){
   if(a == NULL || frame == NULL || !place(a,false,&when))
     return;
-  decode(a,frame->bits,frame->errors_u0,frame->errors,when);
+  decode(a,frame->bits,ysf_dn_golay_scale(frame->errors_u0),ysf_dn_golay_scale(frame->errors),when);
   placed(a,when);
 }
 
@@ -160,7 +159,7 @@ void ysf_audio_poll(struct ysf_audio *a,int64_t when){
 void ysf_audio_set_description(struct ysf_audio *a,char const *description){
   if(a == NULL)
     return;
-  p25_audio_set_stream(a->out,a->ssrc,description);
+  p25_audio_set_stream(a->out,0,description); // 0: the stream's own SSRC, whatever it was given
 }
 
 void ysf_audio_set_signal(struct ysf_audio *a,double frequency,float bb_power,float n0,float low,float high){

@@ -21,7 +21,7 @@ double gen_gauss(struct gen_rng *r){
 }
 
 uint32_t gen_fich(int fi,int cm,int fn,int ft,int dt,int dgid){
-  // FI 2 CS 2 CM 2 BN 2 | BT 2 FN 3 FT 3 | - DEV MR 3 VoIP DT 2 | SQL SC 7
+  // FI 2 CS 2 CM 2 BN 2 | BT 2 FN 3 FT 3 | - - MR 3 VoIP DT 2 | SQL SC 7
   return (uint32_t)(fi & 3) << 30 | (uint32_t)(cm & 3) << 26 | (uint32_t)(fn & 7) << 19 | (uint32_t)(ft & 7) << 16
     | (uint32_t)(dt & 3) << 8 | (uint32_t)(dgid & 0x7f);
 }

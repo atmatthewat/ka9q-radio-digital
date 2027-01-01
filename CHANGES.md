@@ -7,8 +7,9 @@ version 1.0 these may change from one version to the next.
 ## Not yet released
 
 - *ysfd* (new): Yaesu System Fusion. Its log lines are **CALL_START**, **CALL_UPDATE** and **CALL_END** with
-  the callsigns (**src**, **dest**, **down**, **up**), the radio's ID (**radio**), its position if it sends
-  one (**lat**, **lon**), the DG-ID (**dgid**, a change of it a **CALL_UPDATE**) and the mode; its speech streams are those of the other
+  the callsigns (**src**, **dst**, **down**, **up**) and the radio's ID (**radio**), each quoted (they may
+  hold a blank), its position if it sends one (**lat**, **lon**), the DG-ID (**dgid**) and the mode, a change
+  of either a **CALL_UPDATE**; its speech streams are those of the other
   decoders, described `YSF` and the call's source.
 - *dmrd* no longer misses a repeater's short transmissions after another carrier has been heard on the frequency
   some hundreds of Hz away.

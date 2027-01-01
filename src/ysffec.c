@@ -9,11 +9,17 @@
 
 // Theory of operation
 //
-// Where this comes from. Yaesu has not published the air interface. What is here is what OP25's
-// YSF receiver (boatbod/op25, GPL-3.0-or-later; ysf_const.h and rx_sync.cc, after gr-ysf by Mathias
-// Weyland) and MMDVM (G4KLX, GPL-2.0-or-later) decode, written again from their structure rather than
-// copied, and every piece of it was checked against a recording of a DN transmission from a
-// handheld: the FICH and data channel CRCs pass, and the callsigns read back as sent.
+// Where this comes from. Yaesu published the air interface: "Amateur Radio Digital Standards", Yaesu
+// Musen, version 1.0 of 15 January 2013, revised since; revision 1.01 of 18 April 2013 was read here,
+// and the numbers below are its. The symbol map is its Table 3-1; the FICH's fields Figure 4-9 and
+// Table 4-1 (section 4.2.1 (4)) and its coding section 4.5 (1), Figures 4-24 to 4-26; the data
+// channels' coding, whitening (PN(9,5), Figure 4-28) and CRC section 4.5 (2); DN voice section
+// 4.5 (3), Figure 4-32; VW's voice Figure 4-23 and its first frame after the header section 4.4,
+// Figures 4-20 and 4-21; the Golay and convolutional codes Appendices A and B. Where a drawing left the bit
+// order open, OP25's YSF receiver (boatbod/op25; ysf_const.h and rx_sync.cc, after gr-ysf by Mathias
+// Weyland) and MMDVM were read for it (their licences: docs/ysfd.md, Credits); nothing of theirs is
+// copied. Every piece was checked against recordings of a DM32UV and a Yaesu FTX-1: the FICH and
+// data channel CRCs pass, and the callsigns read back as sent.
 //
 // Symbols. 4800 a second, C4FM: dibit 01 is +3, 00 +1, 10 -1, 11 -3, so a dibit's first bit is the
 // symbol's sign and its second says outer. The soft bits are the level, clamped at +-2 so that one
@@ -38,7 +44,8 @@
 // bits and a CRC. The CRC is computed over the bits as whitened, so it is checked on the bits as
 // received, and they are whitened back after.
 //
-// Whitening. s(k+9) = s(k+4) xor s(k) (x^9 + x^4 + 1) from s(0..8) = 1 0 0 1 0 0 1 1 1: the 160
+// Whitening. The spec's PN(9,5) from the register 1 1100 1001 (Figure 4-28), which as the sequence
+// this runs is s(k+9) = s(k+4) xor s(k) (x^9 + x^4 + 1) from s(0..8) = 1 0 0 1 0 0 1 1 1: the 160
 // bits of OP25's table, which this reproduces.
 //
 // DN voice. The last 52 symbols of each block: 104 bits read 4 to a row into 26 rows, whitened. The
@@ -50,8 +57,9 @@
 // Voice FR (VW). Each block is a whole IMBE frame, 144 bits coded and interleaved exactly as a P25
 // Phase 1 voice frame (OP25's 144-entry YSF permutation is P25's interleave), so p25p1unit.c's
 // decoder takes it as sent. Except one frame: frame 0 of a superframe of two (FN 0, FT 1, the first
-// after the header) carries data in its first three blocks and voice in its last two only, as
-// MMDVMHost's YSFControl.cpp takes it (ysf_vw_first_voice()).
+// after the header) carries five 72-bit data channel pieces and 72 reserved bits in its first three
+// blocks and voice in its last two only (the spec's Figure 4-21; MMDVMHost's YSFControl.cpp takes
+// it so too; ysf_vw_first_voice()).
 
 int8_t const Ysf_frame_sync[YSF_SYNC_SYMBOLS] = {
   // D4 71 C9 63 4D: 11 01 01 00 | 01 11 00 01 | 11 00 10 01 | 01 10 00 11 | 01 00 11 01
@@ -306,6 +314,17 @@ void ysf_dn_voice(struct ysf_ambe *a,uint8_t const frame_bits[2 * YSF_FRAME_SYMB
   }
   memcpy(a->bits + 27,buf + 81,YSF_AMBE_BITS - 27);
 }
+// The vocoder's rule for AMBE+2 (p25audio.c) repeats a frame when more than 3 bits were corrected in
+// its 47 Golay-coded bits (u0 and u1). DN codes 27 bits three times each instead, 81 bits, and a
+// triple that was not unanimous is one error among them, so at a given bit error rate the count of
+// those triples runs about 81/47 of the Golay corrections. It is given to the rule on that scale,
+// rounded: more than 6 triples not unanimous repeats the frame. Measured (ysf-rx noise), at 8 dB
+// Es/N0, about 3 % bit errors: 3 % of DN frames repeated, where counting the triples as corrections
+// would repeat 24 %, and the Golay rule at that rate about 4 %
+int ysf_dn_golay_scale(int triples){
+  return (47 * triples + 40) / 81;
+}
+
 void ysf_dn_voice_encode(uint8_t frame_bits[2 * YSF_FRAME_SYMBOLS],int block,uint8_t const bits[YSF_AMBE_BITS]){
   uint8_t white[YSF_WHITENING_BITS],buf[YSF_DN_VOICE_BITS];
   ysf_whitening(white);
